@@ -120,7 +120,7 @@ MainWindow::MainWindow(aten::Profiles* p, aten::DebugLog* l, bool test)
     fps = settings.value("fps", 0).toInt();
     fullSeconds = settings.value("fullSeconds", 5).toInt();
     quality = settings.value("quality", 11).toInt();
-    mode = settings.value("imageMode", 444).toInt();
+    mode = settings.value("imageMode", 0).toInt();
     makeMenus();
     if (!smoke) {
         restoreGeometry(settings.value("geometry").toByteArray());
@@ -638,7 +638,7 @@ void MainWindow::makeMenus()
         view,
         "Full screen",
         [this] { isFullScreen() ? showNormal() : showFullScreen(); });
-    fullscreen->setShortcut(Qt::Key_F11);
+    fullscreen->setShortcut(Console::fullScreenShortcut);
     actualAction = toggle(view, "Actual size (1:1)", "actualSize", false);
     action(
         view,
@@ -705,19 +705,26 @@ void MainWindow::makeMenus()
             applyPreferences();
         });
     auto* display = view->addMenu("Display preference");
+    auto* qualityMenu = new QMenu("Quality", display);
+    // The BMC takes quality and format together, so quality needs a format.
+    qualityMenu->setEnabled(mode != 0);
     radio(
         display,
-        {{"Enhanced text (4:4:4)", 444}, {"Normal (4:2:2)", 422}},
+        {{"Server default", 0},
+         {"Enhanced text (4:4:4)", 444},
+         {"Normal (4:2:2)", 422}},
         mode,
-        [this](int value)
+        [this, qualityMenu](int value)
         {
             mode = value;
+            qualityMenu->setEnabled(mode != 0);
             for (auto* t: sessions) {
                 t->session->setDisplay(quality, mode);
             }
         });
+    display->addMenu(qualityMenu);
     radio(
-        display->addMenu("Quality"),
+        qualityMenu,
         {{"11 (best)", 11}, {"9", 9}, {"6", 6}, {"3", 3}, {"0 (lowest)", 0}},
         quality,
         [this](int value)

@@ -39,7 +39,7 @@ struct MockConsole
         peer->write(
             QByteArray(4, 0) + initialization);   // Auth success + ServerInit.
         QTRY_VERIFY(session.connected());
-        QTRY_VERIFY(peer->bytesAvailable() >= 22);
+        QTRY_VERIFY(peer->bytesAvailable() >= 17);
         peer->readAll();
         session.setStreaming(false, 100, 5);
     }

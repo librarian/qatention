@@ -1069,7 +1069,11 @@ void Session::process()
                     userBurst.clear();
                     setStatus("Connected — click the console to send input");
                     send(consoleStartup());
-                    setDisplay(quality, imageMode);
+                    // The initial full request below also covers a format
+                    // change.
+                    if (imageMode) {
+                        send(displaySettings(quality, imageMode));
+                    }
                     forceFull = true;
                     requestFrame();
                     break;
@@ -1435,8 +1439,9 @@ void Session::combo(const QList<quint32>& keys)
 void Session::setDisplay(int requestedQuality, int mode)
 {
     quality = qBound(0, requestedQuality, 11);
-    imageMode = mode == 422 ? 422 : 444;
-    if (atenControls()) {
+    imageMode = mode == 422 || mode == 444 ? mode : 0;
+    // Mode 0 leaves the current BMC settings untouched.
+    if (imageMode && atenControls()) {
         send(displaySettings(quality, imageMode));
         refresh();
     }

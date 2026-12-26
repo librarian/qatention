@@ -96,13 +96,17 @@ QVariantMap Mobile::viewSettings() const
         {"fps", 20},
         {"fullSeconds", 5},
         {"quality", 11},
-        {"mode", 444},
+        {"mode", 0},
         {"smooth", false},
         {"keyboard", true},
         {"actualSize", false}};
     for (auto it = result.begin(); it != result.end(); ++it) {
         it.value() = settings.value("mobileView/" + it.key(), it.value());
     }
+    // INI-backed settings may reload numbers as strings. QML compares
+    // the selected mode and quality to numeric choices with strict equality.
+    result["mode"] = result.value("mode").toInt();
+    result["quality"] = result.value("quality").toInt();
     return result;
 }
 
@@ -124,8 +128,12 @@ void Mobile::setViewOption(const QString& key, const QVariant& value)
     if (key == "quality" && (value.toInt() < 0 || value.toInt() > 11)) {
         return;
     }
-    if (key == "mode" && value.toInt() != 444 && value.toInt() != 422) {
-        return;
+    if (key == "mode") {
+        bool ok = false;
+        const int mode = value.toInt(&ok);
+        if (!ok || (mode != 0 && mode != 422 && mode != 444)) {
+            return;
+        }
     }
     if (current.value(key) == value) {
         return;

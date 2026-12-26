@@ -597,8 +597,10 @@ void Console::focusOutEvent(QFocusEvent* e)
 
 bool Console::event(QEvent* e)
 {
+    // Every key belongs to the host (F11 is the BIOS boot menu), except the
+    // full-screen shortcut.
     if (e->type() == QEvent::ShortcutOverride &&
-        static_cast<QKeyEvent*>(e)->key() != Qt::Key_F11)
+        static_cast<QKeyEvent*>(e)->keyCombination() != fullScreenShortcut)
     {
         e->accept();
         return true;

@@ -154,7 +154,7 @@ private:
     QByteArray buffer;
     Launch launch, mediaLaunch;
     QStringList sessionUsers, userBurst;
-    int powerState = -1, quality = 11, imageMode = 444, fullSeconds = 5;
+    int powerState = -1, quality = 11, imageMode = 0, fullSeconds = 5;
     bool streaming = true;
     bool duplicateEndpoint = false;
     quint64 videoBytes = 0, frames = 0;

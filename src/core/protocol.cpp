@@ -167,7 +167,19 @@ Launch parseJnlp(const QByteArray& xml)
         throw Error("Invalid ATEN launch JNLP");
     }
     if (args[8] != "0" && args[8] != "1") {
-        throw Error("Invalid JNLP TLS flag");
+        // X10DRT-PS firmware 3.93 prepends ten opaque arguments. Prefer
+        // the standard layout even when later numeric fields look like flags.
+        const auto validPort = [&](int index)
+        {
+            const int port = args[index].toInt();
+            return port > 0 && port <= 65535;
+        };
+        if (args.size() < 20 || !validPort(14) || !validPort(15) ||
+            (args[18] != "0" && args[18] != "1") || !validPort(19))
+        {
+            throw Error("Invalid JNLP TLS flag");
+        }
+        args = args.mid(10);
     }
     Launch launch;
     launch.host = args[0];

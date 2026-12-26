@@ -46,7 +46,7 @@ private:
     QList<QAction*> onlineActions, atenActions, powerActions;
     QAction *actualAction, *smoothAction, *backgroundAction, *reopenAction,
         *reconnectAction, *mountAction, *unmountAction;
-    int fps = 0, fullSeconds = 5, quality = 11, mode = 444;
+    int fps = 0, fullSeconds = 5, quality = 11, mode = 0;
     int nextTabId = 1;
     QString traceFolder;
     bool smoke = false, closing = false;

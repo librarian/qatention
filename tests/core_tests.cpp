@@ -578,6 +578,61 @@ private slots:
         QVERIFY_EXCEPTION_THROWN(parseJnlp("<!DOCTYPE jnlp><jnlp/>"), Error);
     }
 
+    void x10Launch()
+    {
+        const auto document = [](const QStringList& arguments)
+        {
+            return ("<jnlp><application-desc><argument>" +
+                    arguments.join("</argument><argument>") +
+                    "</argument></application-desc></jnlp>")
+                .toUtf8();
+        };
+        QStringList args = {
+            "192.0.2.1",
+            "user",
+            "pass",
+            "null",
+            "63630",
+            "63631",
+            "0",
+            "0",
+            "1",
+            "5900",
+            "623",
+            "1",
+            "cert"};
+        const QStringList prefix(10, QString(24, 'x'));
+        auto launch = parseJnlp(document(prefix + args));
+        QCOMPARE(launch.host, QString("192.0.2.1"));
+        QCOMPARE(launch.user, QString("user"));
+        QCOMPARE(launch.password, QString("pass"));
+        QVERIFY(launch.tls);
+        QCOMPARE(launch.port, 5900);
+        QCOMPARE(launch.mediaPort, 623);
+
+        args[3] = "1234";
+        args[8] = "0";
+        launch = parseJnlp(document(prefix + args));
+        QVERIFY(!launch.tls);
+        QCOMPARE(launch.port, 63630);
+        QCOMPARE(launch.mediaPort, 63631);
+
+        args[8] = "2";
+        QVERIFY_EXCEPTION_THROWN(parseJnlp(document(prefix + args)), Error);
+        args[8] = "1";
+        args[9] = "65536";
+        QVERIFY_EXCEPTION_THROWN(parseJnlp(document(prefix + args)), Error);
+
+        // A numeric suffix can resemble another launch at offset two.
+        args[9] = "5900";
+        args[6] = args[7] = "1";
+        args[10] = "0";
+        launch = parseJnlp(document(args));
+        QCOMPARE(launch.host, QString("192.0.2.1"));
+        QVERIFY(launch.tls);
+        QCOMPARE(launch.port, 5900);
+    }
+
     void hermonFramesAndClipping()
     {
         Decoder d;
@@ -855,7 +910,7 @@ private slots:
             put16(init, 2, 2);
             peer->write(init);
             QTRY_VERIFY(session->connected());
-            QTRY_VERIFY(peer->bytesAvailable() >= 22);
+            QTRY_VERIFY(peer->bytesAvailable() >= 17);
             peer->readAll();
             QSignalSpy frames(session, &Session::frameReady);
             peer->write(frameMessage(hermon(2, 2, 0x1f), 2, 2));
@@ -906,12 +961,23 @@ private slots:
         QVERIFY(second.connected());
     }
 
+    void fragmentedSession_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::newRow("server-default") << 0;
+        QTest::newRow("explicit-444") << 444;
+    }
+
     void fragmentedSession()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         Session s;
         QSignalSpy frames(&s, &Session::frameReady);
+        QFETCH(int, mode);
+        if (mode) {
+            s.setDisplay(11, mode);
+        }
         s.open(
             {{"host", "127.0.0.1"},
              {"user", "u"},
@@ -947,12 +1013,22 @@ private slots:
         QVERIFY(!s.connected());
         peer->write(init.last(1));
         QTRY_VERIFY(s.connected());
-        QTRY_VERIFY(peer->bytesAvailable() >= 22);
-        peer->readAll();
+        const auto startup = consoleStartup() +
+                             (mode ? displaySettings(11, mode) : QByteArray()) +
+                             updateRequest({2, 2}, false);
+        QTRY_VERIFY(peer->bytesAvailable() >= startup.size());
+        QCOMPARE(peer->readAll(), startup);
+        s.setDisplay(6, 422);
+        QTRY_VERIFY(peer->bytesAvailable() >= 15);
+        QCOMPARE(
+            peer->readAll(),
+            displaySettings(6, 422) + updateRequest({2, 2}, false));
+        s.setDisplay(6, 0);
         const auto update = frameMessage(hermon(2, 2, 0x1f), 2, 2);
         peer->write(update.first(update.size() - 1));
         QTest::qWait(5);
         QCOMPARE(frames.size(), 0);
+        QCOMPARE(peer->bytesAvailable(), 0);
         peer->write(update.last(1));
         QTRY_COMPARE(frames.size(), 1);
         QCOMPARE(

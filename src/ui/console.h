@@ -11,6 +11,9 @@ class Console: public QWidget
         aten::Session* session READ session WRITE setSession NOTIFY
             sessionChanged)
 public:
+    static constexpr auto fullScreenShortcut =
+        Qt::CTRL | Qt::ALT | Qt::Key_Return;
+
     explicit Console(QWidget* parent = nullptr);
     ~Console() override;
 

@@ -258,6 +258,11 @@ private slots:
             Mobile mobile;
             QCOMPARE(mobile.viewSettings().value("fps").toInt(), 20);
             QCOMPARE(mobile.viewSettings().value("fullSeconds").toInt(), 5);
+            QCOMPARE(mobile.viewSettings().value("mode").toInt(), 0);
+            mobile.setViewOption("mode", 444);
+            QCOMPARE(mobile.viewSettings().value("mode").toInt(), 444);
+            mobile.setViewOption("mode", 0);
+            QCOMPARE(mobile.viewSettings().value("mode").toInt(), 0);
             mobile.setViewOption("fps", 30);
             mobile.setViewOption("fullSeconds", -1);
             mobile.setViewOption("quality", 6);
@@ -270,6 +275,7 @@ private slots:
             mobile.setViewOption("fullSeconds", 42);
             mobile.setViewOption("quality", 12);
             mobile.setViewOption("mode", 123);
+            mobile.setViewOption("mode", "invalid");
             mobile.setViewOption("unknown", true);
             QCOMPARE(mobile.viewSettings(), valid);
             mobile.background(false);
@@ -294,6 +300,7 @@ private slots:
 
     void settingsDialogsAndKeyboardVisibility()
     {
+        QSettings().setValue("mobileView/mode", "0");
         Mobile mobile;
         QQmlApplicationEngine engine;
         QSignalSpy warnings(&engine, &QQmlEngine::warnings);
@@ -313,6 +320,13 @@ private slots:
         auto* keyboard = window->findChild<QQuickItem*>("keyboard");
         auto* viewport = window->findChild<QQuickItem*>("consoleViewport");
         QVERIFY(keyboard && viewport);
+        auto* quality = window->findChild<QQuickItem*>("qualityChoice");
+        QVERIFY(quality);
+        QVERIFY(!quality->isEnabled());
+        mobile.setViewOption("mode", 422);
+        QTRY_VERIFY(quality->isEnabled());
+        mobile.setViewOption("mode", 0);
+        QTRY_VERIFY(!quality->isEnabled());
         auto* video = window->findChild<MobileVideo*>("consoleVideo");
         QVERIFY(video);
         QImage frame(1024, 768, QImage::Format_RGB32);

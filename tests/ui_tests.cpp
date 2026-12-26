@@ -162,9 +162,20 @@ private slots:
                 "tabCloseRequested",
                 Q_ARG(int, 1)));
         QCOMPARE(tabs->count(), 1);
+        QAction *serverDefault = nullptr, *normal = nullptr, *quality = nullptr;
         bool found = false;
         for (auto* a: window.findChildren<QAction*>()) {
+            if (a->text() == "Server default") {
+                serverDefault = a;
+            } else if (a->text() == "Normal (4:2:2)") {
+                normal = a;
+            } else if (a->text() == "Quality") {
+                quality = a;
+            }
             if (a->text() == "Full screen") {
+                QCOMPARE(
+                    a->shortcut(),
+                    QKeySequence(Console::fullScreenShortcut));
                 a->trigger();
                 QVERIFY(window.isFullScreen());
                 a->trigger();
@@ -173,6 +184,11 @@ private slots:
             }
         }
         QVERIFY(found);
+        QVERIFY(serverDefault && normal && quality);
+        serverDefault->trigger();
+        QVERIFY(!quality->isEnabled());
+        normal->trigger();
+        QVERIFY(quality->isEnabled());
         for (auto c: QString("aA1!\\|~\n")) {
             bool shift = false;
             QVERIFY(Console::characterUsage(c, shift) != 0);

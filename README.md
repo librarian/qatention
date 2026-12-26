@@ -15,7 +15,7 @@ Widgets style and palette; no custom theme is forced.
 - Key combinations, custom USB HID combinations, paced clipboard typing.
 - Absolute mouse, physical layout-dependent key positions on Windows/Linux,
   Windows lock-key markers, input release on focus loss and tab changes.
-- Fullscreen, actual size, fit, smooth scaling, PNG screenshots, quality/chroma,
+- Fullscreen (Ctrl+Alt+Enter), actual size, fit, smooth scaling, PNG screenshots, quality/chroma,
   full-frame cadence and FPS limits.
 - User list, host-power status, session information.
 - Read-only ISO mounting, drag-and-drop, slot occupancy and unmounting.
@@ -26,6 +26,14 @@ Widgets style and palette; no custom theme is forced.
 See [docs/PARITY.md](docs/PARITY.md) for the reference baseline and remaining
 differences. Automated checks use synthetic BMC transcripts; real hardware booting
 from a mounted ISO is not established by those checks.
+
+With the console focused, F11 goes to the remote host for BIOS boot menus.
+
+**View → Display preference → Server default** leaves the ATEN controller's
+current format and quality untouched. New installations use this setting.
+Existing installations keep their saved preference. If high-resolution video
+is slow or corrupted, select Server default and reconnect, or try 4:2:2 at
+quality 6. The controller may retain its last setting across connections.
 
 ## ASUS MegaRAC consoles
 
@@ -450,7 +458,8 @@ matches `VERSION`. macOS bundles remain ad-hoc signed, not notarized.
 Open **Menu** for:
 
 - **View settings:** fit/actual size, smooth scaling, keyboard visibility, frame
-  rate limit, full-frame refresh policy, quality and 4:4:4/4:2:2 display preference.
+  rate limit, full-frame refresh policy and display preference. Choose Server
+  default or set a quality level with 4:4:4 or 4:2:2.
   These preferences are saved on the device.
 - **Virtual media:** select an ISO with the system file picker, monitor its status
   and unmount it. Use a local, seekable file; download cloud-hosted images first.

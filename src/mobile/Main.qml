@@ -207,10 +207,12 @@ ApplicationWindow {
                 }
                 ViewChoice {
                     label: "Display preference"; option: "mode"
-                    choices: [{text: "Enhanced text (4:4:4)", value: 444}, {text: "Normal (4:2:2)", value: 422}]
+                    choices: [{text: "Server default", value: 0}, {text: "Enhanced text (4:4:4)", value: 444}, {text: "Normal (4:2:2)", value: 422}]
                 }
                 ViewChoice {
+                    objectName: "qualityChoice"
                     label: "Quality"; option: "quality"
+                    enabled: mobile.viewSettings.mode !== 0
                     choices: [{text: "11 (best)", value: 11}, {text: "9", value: 9}, {text: "6", value: 6}, {text: "3", value: 3}, {text: "0 (lowest)", value: 0}]
                 }
                 Button { text: "Refresh screen"; enabled: connection.connected; onClicked: connection.refresh() }

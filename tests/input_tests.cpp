@@ -104,6 +104,30 @@ private slots:
             aten::keyEvent(0x2b, true) + aten::keyEvent(0x2b, false));
         QVERIFY(console.hasFocus());
     }
+
+    void f11StaysRemote()
+    {
+        MockConsole server;
+        server.connectSession();
+        Console console;
+        console.setSession(&server.session);
+        QKeyEvent f11(QEvent::ShortcutOverride, Qt::Key_F11, Qt::NoModifier);
+        f11.ignore();
+        QApplication::sendEvent(&console, &f11);
+        QVERIFY(f11.isAccepted());
+        QTest::keyClick(&console, Qt::Key_F11);
+        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
+        QCOMPARE(
+            server.peer->readAll(),
+            aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
+        QKeyEvent fullScreen(
+            QEvent::ShortcutOverride,
+            Qt::Key_Return,
+            Qt::ControlModifier | Qt::AltModifier);
+        fullScreen.ignore();
+        QApplication::sendEvent(&console, &fullScreen);
+        QVERIFY(!fullScreen.isAccepted());
+    }
 };
 QTEST_MAIN(InputTests)
 #include "input_tests.moc"
