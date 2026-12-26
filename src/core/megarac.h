@@ -32,6 +32,11 @@ public:
     void pointer(int x, int y, unsigned mask);
     void releaseInput();
 
+    quint64 videoBytes() const
+    {
+        return received;
+    }
+
     QSize size() const
     {
         return decoder.image().size();
@@ -64,6 +69,8 @@ private:
     std::optional<QPoint> mousePosition;
     bool mousePressed = false;
 
+    quint64 received = 0;
+    void sendPacket(const QByteArray& bytes);
     void receive(const QByteArray& bytes);
     void handle(quint16 type, quint16 status, QByteArrayView payload);
     void validate();

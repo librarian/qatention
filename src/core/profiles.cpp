@@ -85,7 +85,8 @@ Profiles::Profiles(QString filename, QObject* parent)
                     output.cbData);
                 LocalFree(output.pbData);
             } else {
-                clean["password"] = QString();
+                clean.remove("password");
+                clean["protectedPassword"] = options.value("protectedPassword");
                 problem =
                     "A saved password could not be decrypted for this Windows "
                     "account.";
@@ -93,7 +94,8 @@ Profiles::Profiles(QString filename, QObject* parent)
         }
 #else
         if (options.contains("protectedPassword")) {
-            clean["password"] = QString();
+            clean.remove("password");
+            clean["protectedPassword"] = options.value("protectedPassword");
             problem =
                 "Windows-protected passwords must be re-entered on this "
                 "platform.";
@@ -115,6 +117,9 @@ bool Profiles::write(const QVariantList& next)
     auto stored = next;
     for (auto& item: stored) {
         auto entry = item.toMap();
+        if (entry.contains("protectedPassword")) {
+            continue;
+        }
         auto secret = entry.take("password").toString().toUtf8();
         DATA_BLOB input{
             DWORD(secret.size()),
@@ -179,6 +184,14 @@ bool Profiles::save(const QString& name, const QVariantMap& options)
     entry["name"] = label;
     for (auto& item: next) {
         if (item.toMap().value("name") == label) {
+            const auto previous = item.toMap();
+            if (previous.contains("protectedPassword") &&
+                entry.value("password").toString().isEmpty())
+            {
+                entry.remove("password");
+                entry["protectedPassword"] =
+                    previous.value("protectedPassword");
+            }
             item = entry;
             return write(next);
         }

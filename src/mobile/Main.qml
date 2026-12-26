@@ -168,6 +168,7 @@ ApplicationWindow {
     }
     component ViewChoice: ColumnLayout {
         required property string label
+        enabled: connection.displayPreferencesAvailable && (option !== "quality" || mobile.viewSettings.mode !== 0)
         required property string option
         required property var choices
         Layout.fillWidth: true
@@ -212,7 +213,6 @@ ApplicationWindow {
                 ViewChoice {
                     objectName: "qualityChoice"
                     label: "Quality"; option: "quality"
-                    enabled: mobile.viewSettings.mode !== 0
                     choices: [{text: "11 (best)", value: 11}, {text: "9", value: 9}, {text: "6", value: 6}, {text: "3", value: 3}, {text: "0 (lowest)", value: 0}]
                 }
                 Button { text: "Refresh screen"; enabled: connection.connected; onClicked: connection.refresh() }

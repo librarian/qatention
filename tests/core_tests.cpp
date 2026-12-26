@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QMessageAuthenticationCode>
 #include <QNetworkRequest>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSslConfiguration>
 #include <QSslKey>
@@ -49,6 +50,7 @@ class WebBmc: public QTcpServer
 {
 public:
     int logins = 0, logouts = 0, mediaRequests = 0;
+    QWebSocketServer* console = nullptr;
     bool reject = false;
     quint16 consolePort = 0;
     QSslKey key;
@@ -72,6 +74,16 @@ public:
             this,
             [this, socket, data]
             {
+                if (console && data->isEmpty()) {
+                    if (socket->bytesAvailable() < 8) {
+                        return;
+                    }
+                    if (socket->peek(8) == "GET /kvm") {
+                        socket->disconnect(this);
+                        console->handleConnection(socket);
+                        return;
+                    }
+                }
                 *data += socket->readAll();
                 if (*data == mediaControl(8)) {
                     ++mediaRequests;
@@ -82,14 +94,32 @@ public:
                     return;
                 }
                 if (data->startsWith("POST") &&
-                    !data->contains("pwd=password")) {
+                    !data->contains("pwd=password") &&
+                    !data->contains("password=password"))
+                {
                     return;
                 }
                 QByteArray body, headers;
                 if (data->startsWith("GET /cgi/logout.cgi")) {
                     ++logouts;
                 }
-                if (data->startsWith("POST /cgi/login.cgi")) {
+                if (console && data->startsWith("POST /cgi/login.cgi")) {
+                    socket->write(
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: "
+                        "0\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+                if (data->startsWith("POST /api/session")) {
+                    headers = "Set-Cookie: QSESSIONID=test; Path=/; Secure\r\n";
+                    body = R"({"CSRFToken":"fixture"})";
+                } else if (
+                    data->startsWith("GET /api/settings/media/h5viewercfg"))
+                {
+                    body = R"({"token":"fixture","session":"fixture"})";
+                } else if (data->startsWith("DELETE /api/session")) {
+                    ++logouts;
+                } else if (data->startsWith("POST /cgi/login.cgi")) {
                     ++logins;
                     if (!reject) {
                         headers = "Set-Cookie: SID=test; Path=/\r\n";
@@ -437,6 +467,33 @@ private slots:
         }
     }
 
+    void opaquePasswordsSurviveProfileChanges()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("profiles.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(
+            R"({"version":1,"profiles":[{"name":"imported","host":"a","protectedPassword":"fixture"}]})");
+        file.close();
+        Profiles profiles(file.fileName());
+        QVERIFY(!profiles.error().isEmpty());
+        QVERIFY(profiles.save("other", {{"host", "b"}}));
+        QVERIFY(profiles.save("imported", {{"host", "c"}, {"password", ""}}));
+        Profiles reopened(file.fileName());
+        const auto entry = reopened.entries().first().toMap();
+        QCOMPARE(
+            entry.value("protectedPassword").toString(),
+            QString("fixture"));
+        QVERIFY(!entry.contains("password"));
+        QVERIFY(reopened.save(
+            "imported",
+            {{"host", "c"}, {"password", "replacement"}}));
+        Profiles replaced(file.fileName());
+        QCOMPARE(
+            replaced.entries().first().toMap().value("password").toString(),
+            QString("replacement"));
+    }
+
     void profilesPersistCredentials()
     {
         QTemporaryDir dir;
@@ -680,6 +737,85 @@ private slots:
         QVERIFY_EXCEPTION_THROWN(first.decode(bad, 0x57), Error);
     }
 
+    void megaRacSessionDetails()
+    {
+        const auto load = [](const QString& name)
+        {
+            QFile f(":/tls/tests/certificates/" + name);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore = qScopeGuard(
+            [&] { QSslConfiguration::setDefaultConfiguration(original); });
+        auto config = original;
+        config.setCaCertificates({QSslCertificate(load("root.pem"))});
+        QSslConfiguration::setDefaultConfiguration(config);
+        QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
+        console.setSupportedSubprotocols({"binary"});
+        WebBmc bmc;
+        bmc.console = &console;
+        bmc.cert = QSslCertificate(load("leaf.pem"));
+        bmc.chain = {bmc.cert, QSslCertificate(load("issuer.pem"))};
+        bmc.key = QSslKey(load("leaf.key"), QSsl::Rsa);
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        Session session;
+        QVERIFY(session.displayPreferencesAvailable());
+        session.open(
+            {{"host", "localhost"},
+             {"webPort", bmc.serverPort()},
+             {"user", "admin"},
+             {"password", "password"},
+             {"autoReconnect", false}});
+        QTRY_VERIFY(console.hasPendingConnections() || !session.busy());
+        QVERIFY2(console.hasPendingConnections(), qPrintable(session.status()));
+        std::unique_ptr<QWebSocket> peer(console.nextPendingConnection());
+        QSignalSpy packets(peer.get(), &QWebSocket::binaryMessageReceived);
+        peer->sendBinaryMessage(QByteArray::fromHex("1700000000000200"));
+        QTRY_COMPARE(packets.size(), 1);
+        peer->sendBinaryMessage(QByteArray::fromHex("13000200000000000101"));
+        QTRY_VERIFY(session.connected());
+        QVERIFY(!session.displayPreferencesAvailable());
+        QVERIFY(session.information().contains(
+            QString("localhost:%1").arg(bmc.serverPort())));
+        QVERIFY(session.information().contains("MegaRAC (WSS)"));
+        session.close();
+        Session::waitForShutdown({&session});
+        QCOMPARE(bmc.logouts, 1);
+        QVERIFY(session.displayPreferencesAvailable());
+        QCOMPARE(session.information(), session.status());
+    }
+
+    void megaRacBase64()
+    {
+        QWebSocketServer server("fixture", QWebSocketServer::NonSecureMode);
+        server.setSupportedSubprotocols({"base64"});
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        MegaRac client("https://localhost", this);
+        client.open(
+            QNetworkRequest(server.serverUrl()),
+            {{"token", "fixture"}, {"session", "fixture"}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        std::unique_ptr<QWebSocket> peer(server.nextPendingConnection());
+        QCOMPARE(peer->subprotocol(), QString("base64"));
+        QSignalSpy packets(peer.get(), &QWebSocket::textMessageReceived);
+        peer->sendTextMessage(
+            QString::fromLatin1(
+                QByteArray::fromHex("1700000000000200").toBase64()));
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(
+            QByteArray::fromBase64(packets.takeFirst().first().toByteArray())
+                .size(),
+            462);
+        peer->sendTextMessage(
+            QString::fromLatin1(
+                QByteArray::fromHex("13000200000000000101").toBase64()));
+        QTRY_COMPARE(packets.size(), 3);
+        QCOMPARE(
+            QByteArray::fromBase64(packets.at(1).first().toByteArray()),
+            QByteArray::fromHex("2200000000000000"));
+        client.close();
+    }
+
     void megaRacFragmentedVideoAndInput()
     {
         QWebSocketServer server("fixture", QWebSocketServer::NonSecureMode);
@@ -726,6 +862,7 @@ private slots:
         QTRY_COMPARE(powerStates.size(), 1);
         QCOMPARE(powerStates.first().first().toInt(), 1);
         client.power(2);
+        QCOMPARE(client.videoBytes(), quint64(0));
         client.key(0xe1, true);
         peer->sendBinaryMessage(packet(50, 6, {}));
         QTRY_COMPARE(ready.size(), 2);
@@ -756,6 +893,7 @@ private slots:
         QCOMPARE(image.size(), QSize(8, 8));
         QCOMPARE(image.pixel(0, 0), qRgb(255, 255, 255));
 
+        QCOMPARE(client.videoBytes(), quint64(98));
         client.key(0xe1, true);
         client.releaseInput();
         QTRY_COMPARE(packets.size(), 2);
@@ -763,6 +901,18 @@ private slots:
         const auto release = packets.last().first().toByteArray();
         QCOMPARE(press.sliced(41), QByteArray::fromHex("0200000000000000"));
         QCOMPARE(release.sliced(41), QByteArray(8, 0));
+        for (const auto usage: {0x39, 0x47, 0x53}) {
+            packets.clear();
+            client.key(0xff00 | usage, true);
+            client.key(0xff00 | usage, false);
+            QTRY_COMPARE(packets.size(), 2);
+            QByteArray report(8, 0);
+            report[2] = char(usage);
+            QCOMPARE(packets.first().first().toByteArray().sliced(41), report);
+            QCOMPARE(
+                packets.last().first().toByteArray().sliced(41),
+                QByteArray(8, 0));
+        }
         quint8 checksum = 0;
         for (const auto byte: QByteArrayView(press).sliced(8, 32)) {
             checksum = quint8(checksum + quint8(byte));
@@ -974,6 +1124,7 @@ private slots:
         QVERIFY(server.listen(QHostAddress::LocalHost));
         Session s;
         QSignalSpy frames(&s, &Session::frameReady);
+        QCOMPARE(s.information(), s.status());
         QFETCH(int, mode);
         if (mode) {
             s.setDisplay(11, mode);
@@ -1037,6 +1188,10 @@ private slots:
         QCOMPARE(
             qvariant_cast<QImage>(frames[0][0]).pixel(0, 0),
             qRgb(0, 0, 248));
+        QVERIFY(s.information().contains(
+            QString("127.0.0.1:%1").arg(server.serverPort())));
+        QVERIFY(s.information().contains("Plain TCP"));
+        QVERIFY(s.displayPreferencesAvailable());
         s.key(0xe0, true);
         s.releaseInput();
         QTRY_VERIFY(peer->bytesAvailable() >= 36);
@@ -1052,6 +1207,15 @@ private slots:
         s.key(4, true);
         QTest::qWait(5);
         QVERIFY(!peer->readAll().contains(keyEvent(4, true)));
+        // The native ATEN client treats (1, 1) as an explicit control grant.
+        put32(deny, 5, 1);
+        peer->write(deny);
+        QTRY_VERIFY(s.status().contains("controlling"));
+        s.key(4, true);
+        s.key(4, false);
+        QTRY_VERIFY(peer->bytesAvailable() >= keyEvent(4, true).size() * 2);
+        QVERIFY(
+            peer->readAll().contains(keyEvent(4, true) + keyEvent(4, false)));
         // Reject a hostile payload length before allocating or waiting for its
         // body.
         QByteArray huge(24, 0);
@@ -1115,8 +1279,11 @@ private slots:
         QCOMPARE(
             web.logouts,
             0);   // A mounted ISO keeps the previous web login alive.
-        s.setKeepMedia(false);
-        QTRY_COMPARE(web.logouts, 1);
+        QVERIFY(s.logoutPending());
+        QTimer::singleShot(50, &s, [&s] { s.setKeepMedia(false); });
+        Session::waitForShutdown({&s});
+        QVERIFY(!s.logoutPending());
+        QCOMPARE(web.logouts, 1);
         peer->abort();
         QTRY_VERIFY(s.status().contains("reconnect 2/30"));
         s.close();
@@ -1213,6 +1380,28 @@ private slots:
         iso.close();
         CdRom cd(iso.fileName());
         QCOMPARE(cd.blocks(), quint64(2));
+        QByteArray query(16, 0);
+        query[0] = 0x46;
+        for (const auto feature: {0, 0x20, 0x28}) {
+            put16(query, 2, feature);
+            const auto response = cd.execute(query, 512).data;
+            QVERIFY(response.size() >= 8);
+            QCOMPARE(be32(response, 0), quint32(response.size() - 4));
+            QCOMPARE(cd.execute(query, 8).data, response.first(8));
+            // Each feature has a four-byte header and an additional length.
+            qsizetype offset = 8;
+            while (offset < response.size()) {
+                QVERIFY(response.size() - offset >= 4);
+                offset += 4 + quint8(response.at(offset + 3));
+            }
+            QCOMPARE(offset, response.size());
+        }
+        query.fill(0);
+        query[0] = 0x52;
+        const auto track = cd.execute(query, 512).data;
+        QCOMPARE(track.size(), 28);
+        QCOMPARE(be16(track, 0), quint16(track.size() - 2));
+        QCOMPARE(cd.execute(query, 4).data, track.first(4));
         QByteArray cdb(16, 0);
         cdb[0] = 0x12;
         auto reply = cd.execute(cdb, 36);

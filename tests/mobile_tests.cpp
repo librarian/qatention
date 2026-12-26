@@ -301,7 +301,20 @@ private slots:
     void settingsDialogsAndKeyboardVisibility()
     {
         QSettings().setValue("mobileView/mode", "0");
+        QSettings().setValue("mobileView/fps", "30");
+        QSettings().setValue("mobileView/fullSeconds", "5");
+        QSettings().setValue("mobileView/keyboard", "false");
+        QSettings().setValue("mobileView/smooth", "false");
+        QSettings().setValue("mobileView/actualSize", "false");
         Mobile mobile;
+        const auto view = mobile.viewSettings();
+        for (const auto* key: {"fps", "fullSeconds", "mode", "quality"}) {
+            QCOMPARE(view.value(key).typeId(), int(QMetaType::Int));
+        }
+        for (const auto* key: {"keyboard", "smooth", "actualSize"}) {
+            QCOMPARE(view.value(key).typeId(), int(QMetaType::Bool));
+            QVERIFY(!view.value(key).toBool());
+        }
         QQmlApplicationEngine engine;
         QSignalSpy warnings(&engine, &QQmlEngine::warnings);
         engine.rootContext()->setContextProperty("mobile", &mobile);
@@ -320,6 +333,9 @@ private slots:
         auto* keyboard = window->findChild<QQuickItem*>("keyboard");
         auto* viewport = window->findChild<QQuickItem*>("consoleViewport");
         QVERIFY(keyboard && viewport);
+        QVERIFY(!keyboard->isVisible());
+        mobile.setViewOption("keyboard", true);
+        QTRY_VERIFY(keyboard->isVisible());
         auto* quality = window->findChild<QQuickItem*>("qualityChoice");
         QVERIFY(quality);
         QVERIFY(!quality->isEnabled());

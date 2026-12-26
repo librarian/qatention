@@ -197,10 +197,10 @@ ScsiResult CdRom::execute(
             // compatibility constants; do not change them during refactoring.
             response = QByteArray::fromHex(
                 command.startingFeature() == 0x28
-                    ? "0000004c00000008002a000400010000"
+                    ? "0000000000000008002a000400010000"
                 : command.startingFeature() == 0x20
-                    ? "00000054000000080024000400000000002a000400010000"
-                    : "00000098000000080000030800100000000801000001030400000002"
+                    ? "00000000000000080024000400000000002a000400010000"
+                    : "00000000000000080000030800100000000801000001030400000002"
                       "00020704"
                       "000000000003030429000000001001080000080000000100001d0100"
                       "001e0504"
@@ -208,7 +208,9 @@ ScsiResult CdRom::execute(
                       "002b0004"
                       "00000000003b00040000000001000300010300040700010001040300"
                       "01050704"
-                      "0000000001060004000000010107c00408000000010b0004");
+                      "0000000001060004000000010107c00408000000010b0004"
+                      "00000000");
+            put32(response, 0, quint32(response.size() - 4));
             break;
         case ScsiOpcode::GetEventStatus:
             // Media event response: BE16 length, class/notification flags,
@@ -227,7 +229,7 @@ ScsiResult CdRom::execute(
             // Track-information response: fixed single-track flags and the
             // image capacity in the BE32 track-size field at byte 24.
             response = QByteArray(28, 0);
-            put16(response, 0, 28);
+            put16(response, 0, quint16(response.size() - 2));
             response[2] = 1;
             response[3] = 1;
             response[5] = 4;

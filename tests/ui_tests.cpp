@@ -70,6 +70,83 @@ private slots:
         QVERIFY(!session->busy());
         QVERIFY(
             !window.findChild<QMessageBox*>("consoleCertificateTrustDialog"));
+        tabs->insertTab(0, new QWidget, "New session");
+        tabs->setCurrentIndex(1);
+        QVERIFY(window.close());
+        QCOMPARE(
+            settings.value("openTabs").toStringList(),
+            QStringList{"Saved BMC"});
+        QCOMPARE(settings.value("activeTab", -1).toInt(), 0);
+    }
+
+    void closeWaitsForWebLogout()
+    {
+        QTemporaryDir dir;
+        aten::Profiles profiles(dir.filePath("profiles.json"));
+        aten::DebugLog log(dir.filePath("log"));
+        MainWindow window(&profiles, &log, true);
+        window.show();
+        QTcpServer web;
+        QVERIFY(web.listen(QHostAddress::LocalHost));
+        bool authenticated = false, loggedOut = false;
+        connect(
+            &web,
+            &QTcpServer::newConnection,
+            &web,
+            [&]
+            {
+                auto* socket = web.nextPendingConnection();
+                connect(
+                    socket,
+                    &QTcpSocket::readyRead,
+                    socket,
+                    [&, socket]
+                    {
+                        const auto data =
+                            socket->peek(socket->bytesAvailable());
+                        if (!data.contains("\r\n\r\n")) {
+                            return;
+                        }
+                        if (data.startsWith("POST /cgi/login.cgi")) {
+                            if (!data.contains("pwd=fixture")) {
+                                return;
+                            }
+                            socket->readAll();
+                            socket->write(
+                                "HTTP/1.1 200 OK\r\nSet-Cookie: SID=test; "
+                                "Path=/\r\nContent-Length: 0\r\nConnection: "
+                                "close\r\n\r\n");
+                            socket->disconnectFromHost();
+                        } else if (data.startsWith("GET /cgi/url_redirect")) {
+                            authenticated = true;
+                        } else if (data.startsWith("GET /cgi/logout.cgi")) {
+                            socket->readAll();
+                            QTimer::singleShot(
+                                50,
+                                socket,
+                                [&, socket]
+                                {
+                                    loggedOut = true;
+                                    socket->write(
+                                        "HTTP/1.1 200 OK\r\nContent-Length: "
+                                        "0\r\nConnection: close\r\n\r\n");
+                                    socket->disconnectFromHost();
+                                });
+                        }
+                    });
+            });
+        auto* session = window.findChild<aten::Session*>();
+        QVERIFY(session);
+        session->open(
+            {{"host", "127.0.0.1"},
+             {"http", true},
+             {"webPort", web.serverPort()},
+             {"user", "fixture"},
+             {"password", "fixture"}});
+        QTRY_VERIFY(authenticated);
+        QVERIFY(window.close());
+        QVERIFY(loggedOut);
+        QVERIFY(!session->logoutPending());
     }
 
     void consoleTrustDialogCancel()

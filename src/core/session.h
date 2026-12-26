@@ -24,6 +24,9 @@ class Session: public QObject
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY stateChanged)
+    Q_PROPERTY(
+        bool displayPreferencesAvailable READ displayPreferencesAvailable NOTIFY
+            stateChanged)
     Q_PROPERTY(bool atenControls READ atenControls NOTIFY stateChanged)
     Q_PROPERTY(bool powerControls READ powerControls NOTIFY stateChanged)
     Q_PROPERTY(bool mediaControls READ mediaControls NOTIFY stateChanged)
@@ -31,6 +34,7 @@ class Session: public QObject
 public:
     explicit Session(QObject* parent = nullptr);
     ~Session() override;
+    static void waitForShutdown(const QList<Session*>& sessions);
     void setKeepMedia(bool value);
 
     bool logoutPending() const
@@ -46,6 +50,11 @@ public:
     bool connected() const
     {
         return phase == Phase::Messages;
+    }
+
+    bool displayPreferencesAvailable() const
+    {
+        return !connected() || atenControls();
     }
 
     bool atenControls() const

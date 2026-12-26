@@ -115,6 +115,7 @@ MegaRac::MegaRac(const QString& origin, QObject* parent)
 
 void MegaRac::open(const QNetworkRequest& request, const QJsonObject& settings)
 {
+    received = 0;
     config = settings;
     socket.setSslConfiguration(request.sslConfiguration());
     QWebSocketHandshakeOptions options;
@@ -135,12 +136,21 @@ void MegaRac::close()
 
 void MegaRac::send(quint16 type, quint16 status, QByteArrayView payload)
 {
+    sendPacket(packet(type, status, payload));
+}
+
+void MegaRac::sendPacket(const QByteArray& bytes)
+{
     if (socket.state() == QAbstractSocket::ConnectedState) {
         if (socket.bytesToWrite() > 1024LL * 1024) {
             emit failed("MegaRAC stopped accepting input", true);
             return;
         }
-        socket.sendBinaryMessage(packet(type, status, payload));
+        if (socket.subprotocol() == "base64") {
+            socket.sendTextMessage(QString::fromLatin1(bytes.toBase64()));
+        } else {
+            socket.sendBinaryMessage(bytes);
+        }
     }
 }
 
@@ -189,7 +199,7 @@ void MegaRac::validate()
         field("domain/username", 129) + field("00-00-00-00-00-00", 49) +
         field(config.value("server_ip").toString(), 65);
     validationSent = true;
-    socket.sendBinaryMessage(
+    sendPacket(
         packet(ConnectionComplete, 1) + packet(Validate, 1, body) +
         packet(Resume, 0));
 }
@@ -271,6 +281,7 @@ void MegaRac::handle(quint16 type, quint16 status, QByteArrayView payload)
 
 void MegaRac::video(QByteArrayView payload)
 {
+    received += quint64(payload.size());
     if (payload.size() < 2) {
         throw Error("Truncated MegaRAC video packet");
     }
@@ -413,6 +424,10 @@ void MegaRac::key(quint32 usage, bool down)
 {
     if (!controlling) {
         return;
+    }
+    // Windows marks lock-off events for ATEN. USB HID needs the usage alone.
+    if (usage == 0xff39 || usage == 0xff47 || usage == 0xff53) {
+        usage &= 0xff;
     }
     if (down) {
         held.insert(usage);

@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
 #include <QNetworkCookie>
@@ -1519,8 +1520,44 @@ void Session::stopVideoTrace()
     emit diagnostic("Video trace stopped");
 }
 
+void Session::waitForShutdown(const QList<Session*>& sessions)
+{
+    QList<QPointer<Session>> pending;
+    for (auto* session: sessions) {
+        if (session->keepMedia || session->logoutPending()) {
+            pending.append(session);
+        }
+    }
+    if (pending.isEmpty()) {
+        return;
+    }
+    // Media detach and HTTP logout have separate 1 s and 3 s deadlines.
+    QEventLoop loop;
+    QTimer poll;
+    connect(
+        &poll,
+        &QTimer::timeout,
+        &loop,
+        [&]
+        {
+            for (const auto& session: pending) {
+                if (session &&
+                    (session->keepMedia || session->logoutPending())) {
+                    return;
+                }
+            }
+            loop.quit();
+        });
+    poll.start(25);
+    QTimer::singleShot(4500, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+}
+
 QString Session::information() const
 {
+    if (!connected()) {
+        return statusText;
+    }
     const double seconds = uptime.isValid() ? uptime.elapsed() / 1000.0 : 0;
     const auto size = megaRac   ? megaRac->size()
                       : decoder ? decoder->image().size()
@@ -1529,15 +1566,22 @@ QString Session::information() const
                "Endpoint: %1:%2\nTransport: %3\nDisplay: %4 × %5\nInput: "
                "%6\nFrames: %7\nAverage FPS: %8\nVideo received: %9 "
                "MiB\nUptime: %10 seconds\n%11")
-        .arg(mediaLaunch.host)
-        .arg(mediaLaunch.port)
-        .arg(mediaLaunch.tls ? "TLS 1.2" : "Plain TCP")
-        .arg(size.width())
-        .arg(size.height())
+        .arg(megaRac ? baseUrl.host() : mediaLaunch.host)
+        .arg(megaRac ? baseUrl.port(443) : mediaLaunch.port)
+        .arg(
+            megaRac           ? "MegaRAC (WSS)"
+            : mediaLaunch.tls ? "ATEN (TLS)"
+                              : "Plain TCP")
+        .arg(qMax(0, size.width()))
+        .arg(qMax(0, size.height()))
         .arg(controlling ? "Controlling" : "View only")
         .arg(frames)
         .arg(seconds > 0 ? frames / seconds : 0, 0, 'f', 1)
-        .arg(videoBytes / 1048576.0, 0, 'f', 2)
+        .arg(
+            (megaRac ? megaRac->videoBytes() : videoBytes) / 1048576.0,
+            0,
+            'f',
+            2)
         .arg(int(seconds))
         .arg(statusText);
 }

@@ -219,7 +219,9 @@ Passwords are prompted without terminal echo.
 
 Options include existing --jnlp, --raw-output, --web-port, --http,
 --client-pfx, media endpoint overrides, and --verify-cert. ISO capture mode
-detaches on timeout or Ctrl+C. Existing screenshot/raw files are not overwritten.
+detaches on timeout or Ctrl+C. The --raw-output option requires an ATEN
+ASPEED (0x57) packet. If the captured frame has none, the screenshot is saved
+and the command exits with an error. Existing screenshot/raw files are not overwritten.
 
 ## Cross-compile Windows on Linux
 
@@ -357,8 +359,8 @@ passwords are encrypted with AES-GCM using an app-specific Android Keystore key,
 scoped to hostname and username. No authentication prompt is required; unchecking
 the option and connecting removes that saved password. App backup is disabled.
 It supports strict HTTPS verification with missing-intermediate recovery and
-explicit console certificate trust, stored per host. It does not yet offer
-media mounting or background-session guarantees.
+explicit console certificate trust, stored per host. Read-only ISO mounting is supported.
+Keep the app in the foreground while serving media.
 Desktop profiles and UI are unaffected.
 
 The **Android preview** GitHub Actions workflow builds on Ubuntu and publishes

@@ -335,12 +335,10 @@ MainWindow::Tab* MainWindow::addTab(const QString& name)
     connect(
         t->media,
         &aten::Media::changed,
-        this,
-        [this, t]
-        {
-            t->session->setKeepMedia(t->media->busy());
-            updateTabs();
-        });
+        t->session,
+        [session = t->session, media = t->media]
+        { session->setKeepMedia(media->busy()); });
+    connect(t->media, &aten::Media::changed, this, &MainWindow::updateTabs);
     connect(console, &Console::isoDropped, this, &MainWindow::mountIso);
     tabs->setCurrentIndex(
         tabs->addTab(scroll, name.isEmpty() ? "New session" : name));
@@ -375,7 +373,16 @@ void MainWindow::closeTab(int index)
     t->session->disconnect(this);
     t->media->disconnect(this);
     t->console->disconnect(this);
-    QTimer::singleShot(1100, t->scroll, &QObject::deleteLater);
+    if (t->session->logoutPending()) {
+        connect(
+            t->session,
+            &aten::Session::logoutsFinished,
+            t->scroll,
+            &QObject::deleteLater);
+        QTimer::singleShot(4500, t->scroll, &QObject::deleteLater);
+    } else {
+        QTimer::singleShot(1100, t->scroll, &QObject::deleteLater);
+    }
     delete t;
     if (tabs->count() == 0 && !closing) {
         addTab();
@@ -421,6 +428,10 @@ void MainWindow::updateTabs()
         action->setEnabled(online);
     }
     const bool aten = active && active->session->atenControls();
+    for (auto* action: displayActions) {
+        action->setEnabled(
+            !active || active->session->displayPreferencesAvailable());
+    }
     for (auto* action: atenActions) {
         action->setEnabled(aten);
     }
@@ -676,8 +687,14 @@ void MainWindow::makeMenus()
                 [apply, item] { apply(item.second); });
         }
     };   // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
+    const auto displayMenu = [this, view](const QString& title)
+    {
+        auto* menu = view->addMenu(title);
+        displayActions.append(menu->menuAction());
+        return menu;
+    };
     radio(
-        view->addMenu("Full-frame requests"),
+        displayMenu("Full-frame requests"),
         {{"Continuous", -1},
          {"Every second", 1},
          {"Every 2 seconds", 2},
@@ -697,7 +714,7 @@ void MainWindow::makeMenus()
         "backgroundStreaming",
         false);
     radio(
-        view->addMenu("Frame rate limit"),
+        displayMenu("Frame rate limit"),
         {{"Unlimited", 0}, {"60 FPS", 60}, {"30 FPS", 30}, {"10 FPS", 10}},
         fps,
         [this](int value)
@@ -705,7 +722,7 @@ void MainWindow::makeMenus()
             fps = value;
             applyPreferences();
         });
-    auto* display = view->addMenu("Display preference");
+    auto* display = displayMenu("Display preference");
     auto* qualityMenu = new QMenu("Quality", display);
     // The BMC takes quality and format together, so quality needs a format.
     qualityMenu->setEnabled(mode != 0);
@@ -1267,15 +1284,19 @@ void MainWindow::saveSettings()
         return;
     }
     QStringList names;
+    int activeIndex = 0;
     for (int i = 0; i < tabs->count(); ++i) {
         for (auto* t: sessions) {
             if (t->scroll == tabs->widget(i) && !t->name.isEmpty()) {
+                if (i == tabs->currentIndex()) {
+                    activeIndex = int(names.size());
+                }
                 names.append(t->name);
             }
         }
     }
     settings.setValue("openTabs", names);
-    settings.setValue("activeTab", tabs->currentIndex());
+    settings.setValue("activeTab", activeIndex);
     settings.setValue("geometry", saveGeometry());
     settings.setValue("windowState", saveState());
     settings.setValue("fps", fps);
@@ -1287,7 +1308,7 @@ void MainWindow::saveSettings()
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (closing) {
-        event->accept();
+        event->ignore();
         return;
     }
     bool media = false;
@@ -1307,10 +1328,6 @@ void MainWindow::closeEvent(QCloseEvent* event)
         t->media->unmount();
         t->session->close();
     }
-    if (media) {
-        event->ignore();
-        QTimer::singleShot(1100, this, &QWidget::close);
-    } else {
-        event->accept();
-    }
+    aten::Session::waitForShutdown(findChildren<aten::Session*>());
+    event->accept();
 }

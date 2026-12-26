@@ -98,6 +98,12 @@ int main(int argc, char** argv)
     }
     parser.process(app);
     try {
+        const bool raw = parser.isSet("raw-output");
+        if (raw && (parser.isSet("mount-iso") || parser.isSet("replay-video") ||
+                    parser.isSet("check-native-decoder")))
+        {
+            throw aten::Error("--raw-output requires a live screenshot");
+        }
         if (parser.isSet("replay-video")) {
             std::cout << aten::replayVideoTrace(
                              parser.value("replay-video"),
@@ -142,12 +148,15 @@ int main(int argc, char** argv)
                                    ? parser.value("output")
                                    : QDateTime::currentDateTimeUtc().toString(
                                          "'capture-'yyyyMMdd-HHmmss'.bmp'");
+        if (raw && QFileInfo(output).absoluteFilePath() ==
+                       QFileInfo(parser.value("raw-output")).absoluteFilePath())
+        {
+            throw aten::Error("Screenshot and raw output paths must differ");
+        }
         if (!mount && QFile::exists(output)) {
             throw aten::Error("Refusing to overwrite an existing screenshot");
         }
-        if (parser.isSet("raw-output") &&
-            QFile::exists(parser.value("raw-output")))
-        {
+        if (raw && QFile::exists(parser.value("raw-output"))) {
             throw aten::Error("Refusing to overwrite an existing raw packet");
         }
         app.setProperty("clientPfx", parser.value("client-pfx"));
@@ -311,12 +320,22 @@ int main(int argc, char** argv)
                 if (mount || finishing) {
                     return;
                 }
-                if (!frame.save(output, "BMP")) {
+                QFile screenshot(output);
+                if (!screenshot.open(
+                        QIODevice::WriteOnly | QIODevice::NewOnly) ||
+                    !frame.save(&screenshot, "BMP") || !screenshot.flush())
+                {
                     std::cerr << "Cannot save screenshot\n";
                     finish(1);
                 } else {
                     std::cout << "Saved " << output.toStdString() << "\n";
-                    finish(0);
+                    if (raw && !rawSaved) {
+                        std::cerr << "No ATEN ASPEED packet available for "
+                                     "--raw-output\n";
+                        finish(1);
+                    } else {
+                        finish(0);
+                    }
                 }
             });
         QObject::connect(
@@ -325,13 +344,12 @@ int main(int argc, char** argv)
             &app,
             [&](const QByteArray& packet, quint32 encoding)
             {
-                if (rawSaved || !parser.isSet("raw-output") ||
-                    encoding != 0x57) {
+                if (finishing || rawSaved || !raw || encoding != 0x57) {
                     return;
                 }
                 QFile file(parser.value("raw-output"));
                 if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
-                    file.write(packet) != packet.size())
+                    file.write(packet) != packet.size() || !file.flush())
                 {
                     std::cerr << "Cannot save raw packet\n";
                     finish(1);

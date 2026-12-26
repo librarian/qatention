@@ -41,7 +41,11 @@ int main(int argc, char** argv)
         &app,
         &QCoreApplication::aboutToQuit,
         &mobile,
-        &Mobile::disconnectSession);
+        [&mobile]
+        {
+            mobile.disconnectSession();
+            aten::Session::waitForShutdown({&mobile.session});
+        });
     engine.loadFromModule("QatentionMobile", "Main");
     if (engine.rootObjects().isEmpty()) {
         return 1;

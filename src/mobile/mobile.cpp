@@ -101,12 +101,12 @@ QVariantMap Mobile::viewSettings() const
         {"keyboard", true},
         {"actualSize", false}};
     for (auto it = result.begin(); it != result.end(); ++it) {
-        it.value() = settings.value("mobileView/" + it.key(), it.value());
+        const auto value = settings.value("mobileView/" + it.key(), it.value());
+        // INI values may be strings. Preserve the default types for QML.
+        it.value() = it.value().typeId() == QMetaType::Bool
+                         ? QVariant(value.toBool())
+                         : QVariant(value.toInt());
     }
-    // INI-backed settings may reload numbers as strings. QML compares
-    // the selected mode and quality to numeric choices with strict equality.
-    result["mode"] = result.value("mode").toInt();
-    result["quality"] = result.value("quality").toInt();
     return result;
 }
 
