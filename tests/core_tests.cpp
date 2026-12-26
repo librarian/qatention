@@ -1018,6 +1018,9 @@ private slots:
                              updateRequest({2, 2}, false);
         QTRY_VERIFY(peer->bytesAvailable() >= startup.size());
         QCOMPARE(peer->readAll(), startup);
+        // Discovering an existing tab while the startup frame is pending
+        // must not put another request ahead of the display change.
+        s.setDuplicateEndpoint(true);
         s.setDisplay(6, 422);
         QTRY_VERIFY(peer->bytesAvailable() >= 15);
         QCOMPARE(

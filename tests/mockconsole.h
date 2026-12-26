@@ -15,9 +15,15 @@ struct MockConsole
 
     void connectSession()
     {
+        connectSession(session);
+        session.setStreaming(false, 100, 5);
+    }
+
+    void connectSession(aten::Session& target, int mode = 0)
+    {
         using namespace aten;
         QVERIFY(listener.listen(QHostAddress::LocalHost));
-        session.open(
+        target.open(
             {{"host", "127.0.0.1"},
              {"user", "fixture"},
              {"password", "fixture"},
@@ -38,9 +44,13 @@ struct MockConsole
         put16(initialization, 2, 480);
         peer->write(
             QByteArray(4, 0) + initialization);   // Auth success + ServerInit.
-        QTRY_VERIFY(session.connected());
-        QTRY_VERIFY(peer->bytesAvailable() >= 17);
-        peer->readAll();
-        session.setStreaming(false, 100, 5);
+        QTRY_VERIFY(target.connected());
+        // ClientInit, ATEN startup, optional display settings, one full frame.
+        const auto expected =
+            QByteArray(1, 0) + consoleStartup() +
+            (mode ? displaySettings(11, mode) : QByteArray()) +
+            updateRequest({640, 480}, false);
+        QTRY_VERIFY(peer->bytesAvailable() >= expected.size());
+        QCOMPARE(peer->readAll(), expected);
     }
 };

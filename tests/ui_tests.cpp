@@ -1,3 +1,4 @@
+#include "mockconsole.h"
 #include "ui/mainwindow.h"
 
 #include <QDialog>
@@ -94,6 +95,49 @@ private slots:
         dialog->button(QMessageBox::Cancel)->click();
         QVERIFY(profiles.entries().isEmpty());
         QVERIFY(!session->busy());
+    }
+
+    void consoleStartup_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::newRow("server-default") << 0;
+        QTest::newRow("explicit-444") << 444;
+    }
+
+    void consoleStartup()
+    {
+        QFETCH(int, mode);
+        QTemporaryDir dir;
+        aten::Profiles profiles(dir.filePath("profiles.json"));
+        aten::DebugLog log(dir.filePath("log"));
+        MainWindow window(&profiles, &log, true);
+        window.show();
+        auto* console = window.findChild<Console*>();
+        QVERIFY(console);
+        console->session()->setDisplay(11, mode);
+        MockConsole server;
+        server.connectSession(*console->session(), mode);
+        QVERIFY(console->session()->connected());
+        console->setFocus();
+        QTRY_VERIFY(console->hasFocus());
+
+        // Exercise the real QAction and use F11 as a wire marker. Any
+        // fullscreen modifier packets would precede the F11 press.
+        QTest::keyClick(
+            console,
+            Qt::Key_Return,
+            Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(window.isFullScreen());
+        QTest::keyClick(
+            console,
+            Qt::Key_Return,
+            Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(!window.isFullScreen());
+        QTest::keyClick(console, Qt::Key_F11);
+        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
+        QCOMPARE(
+            server.peer->readAll(),
+            aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
     }
 
     void menusTabsAndView()

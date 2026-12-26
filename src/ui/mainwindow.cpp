@@ -639,6 +639,7 @@ void MainWindow::makeMenus()
         "Full screen",
         [this] { isFullScreen() ? showNormal() : showFullScreen(); });
     fullscreen->setShortcut(Console::fullScreenShortcut);
+    fullscreen->setAutoRepeat(false);
     actualAction = toggle(view, "Actual size (1:1)", "actualSize", false);
     action(
         view,

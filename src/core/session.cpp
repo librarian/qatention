@@ -1067,7 +1067,6 @@ void Session::process()
                     powerState = -1;
                     sessionUsers.clear();
                     userBurst.clear();
-                    setStatus("Connected — click the console to send input");
                     send(consoleStartup());
                     // The initial full request below also covers a format
                     // change.
@@ -1076,6 +1075,9 @@ void Session::process()
                     }
                     forceFull = true;
                     requestFrame();
+                    // Desktop state listeners can synchronously request video.
+                    // Publish the connection only after startup is on the wire.
+                    setStatus("Connected — click the console to send input");
                     break;
                 }
                 case Phase::Messages:
@@ -1487,12 +1489,17 @@ void Session::setDuplicateEndpoint(bool duplicate)
         return;
     }
     duplicateEndpoint = duplicate;
-    forceFull = true;
     emit diagnostic(
         duplicate
             ? "Duplicate endpoint: using full frames for concurrent sessions"
             : "Duplicate endpoint cleared: restoring configured refresh "
               "policy");
+    // A second tab can be detected during the connected notification.
+    // The initial full frame already covers that resync.
+    if (pending && updates == 0) {
+        return;
+    }
+    forceFull = true;
     requestFrame();
 }
 

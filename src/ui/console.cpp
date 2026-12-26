@@ -9,6 +9,8 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+
+#include <utility>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -482,6 +484,14 @@ bool Console::saveScreenshot(const QUrl& file)
            frame.save(file.toLocalFile(), "PNG");
 }
 
+void Console::flushModifiers()
+{
+    for (auto id: std::as_const(pendingModifiers)) {
+        connection->key(held.value(id), true);
+    }
+    pendingModifiers.clear();
+}
+
 void Console::keyPressEvent(QKeyEvent* e)
 {
     if (!connection) {
@@ -502,8 +512,15 @@ void Console::keyPressEvent(QKeyEvent* e)
     const auto id = e->nativeScanCode()
                         ? quint64(e->nativeScanCode())
                         : (quint64(1) << 32U) | quint32(e->key());
+    // Qt resolves the fullscreen shortcut only when Return arrives.
+    // Preserve modifier order until another input commits them to the host.
+    const bool modifier =
+        e->key() == Qt::Key_Control || e->key() == Qt::Key_Alt;
+    if (!modifier) {
+        flushModifiers();
+    }
     if (e->isAutoRepeat()) {
-        if (held.contains(id)) {
+        if (held.contains(id) && !pendingModifiers.contains(id)) {
             connection->key(held.value(id), true);
         }
         e->accept();
@@ -511,7 +528,11 @@ void Console::keyPressEvent(QKeyEvent* e)
     }
     if (usage && !held.contains(id)) {
         held[id] = usage;
-        connection->key(usage, true);
+        if (modifier) {
+            pendingModifiers.append(id);
+        } else {
+            connection->key(usage, true);
+        }
     }
     e->accept();
 }
@@ -522,6 +543,7 @@ void Console::keyReleaseEvent(QKeyEvent* e)
         const auto id = e->nativeScanCode()
                             ? quint64(e->nativeScanCode())
                             : (quint64(1) << 32U) | quint32(e->key());
+        flushModifiers();
         auto it = held.find(id);
         if (it != held.end()) {
             connection->key(it.value(), false);
@@ -548,6 +570,9 @@ void Console::pointer(QPointF point, Qt::MouseButtons state, int wheel)
         0,
         int((point.y() - rect.y()) * frame.height() / rect.height()),
         frame.height() - 1);
+    if (mask) {
+        flushModifiers();
+    }
     connection->pointer(x, y, mask);
 }
 
@@ -583,6 +608,7 @@ void Console::release()
 {
     pasteTimer.stop();
     pasteText.clear();
+    pendingModifiers.clear();
     held.clear();
     if (connection) {
         connection->releaseInput();
@@ -599,11 +625,17 @@ bool Console::event(QEvent* e)
 {
     // Every key belongs to the host (F11 is the BIOS boot menu), except the
     // full-screen shortcut.
-    if (e->type() == QEvent::ShortcutOverride &&
-        static_cast<QKeyEvent*>(e)->keyCombination() != fullScreenShortcut)
-    {
-        e->accept();
-        return true;
+    if (e->type() == QEvent::ShortcutOverride) {
+        if (static_cast<QKeyEvent*>(e)->keyCombination() != fullScreenShortcut)
+        {
+            e->accept();
+            return true;
+        }
+        // Ignore the corresponding releases too.
+        for (auto id: std::as_const(pendingModifiers)) {
+            held.remove(id);
+        }
+        pendingModifiers.clear();
     }
     if (e->type() == QEvent::UngrabMouse ||
         e->type() == QEvent::WindowDeactivate || e->type() == QEvent::Hide)

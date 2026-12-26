@@ -105,6 +105,51 @@ private slots:
         QVERIFY(console.hasFocus());
     }
 
+    void remoteModifiers()
+    {
+        MockConsole server;
+        server.connectSession();
+        Console console;
+        console.setSession(&server.session);
+        QTest::keyClick(
+            &console,
+            Qt::Key_F1,
+            Qt::ControlModifier | Qt::AltModifier);
+        using aten::keyEvent;
+        const auto expected = keyEvent(0xe0, true) + keyEvent(0xe2, true) +
+                              keyEvent(0x3a, true) + keyEvent(0x3a, false) +
+                              keyEvent(0xe2, false) + keyEvent(0xe0, false);
+        QTRY_VERIFY(server.peer->bytesAvailable() >= expected.size());
+        QCOMPARE(server.peer->readAll(), expected);
+    }
+
+    void modifierClickAndFocusLoss()
+    {
+        MockConsole server;
+        server.connectSession();
+        Console console;
+        console.resize(640, 480);
+        console.setSession(&server.session);
+        server.session.frameReady(QImage(640, 480, QImage::Format_RGB32));
+
+        QTest::keyPress(&console, Qt::Key_Alt);
+        QFocusEvent lost(QEvent::FocusOut);
+        QApplication::sendEvent(&console, &lost);
+        QTest::keyRelease(&console, Qt::Key_Alt);
+        QTest::keyPress(&console, Qt::Key_Control);
+        QTest::mouseClick(
+            &console,
+            Qt::LeftButton,
+            Qt::ControlModifier,
+            QPoint(10, 10));
+        QTest::keyRelease(&console, Qt::Key_Control);
+        const auto expected =
+            aten::keyEvent(0xe0, true) + aten::pointerEvent(10, 10, 1) +
+            aten::pointerEvent(10, 10, 0) + aten::keyEvent(0xe0, false);
+        QTRY_VERIFY(server.peer->bytesAvailable() >= expected.size());
+        QCOMPARE(server.peer->readAll(), expected);
+    }
+
     void f11StaysRemote()
     {
         MockConsole server;
