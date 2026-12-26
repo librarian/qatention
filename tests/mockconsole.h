@@ -13,6 +13,36 @@ struct MockConsole
     aten::Session session;
     QTcpSocket* peer = nullptr;
 
+    void compareInput(const QByteArray& expected)
+    {
+        // Slow window activation can put keepalives between input records.
+        // Match only complete control messages at record boundaries.
+        QByteArray input;
+        const auto heartbeat = aten::consoleHeartbeat();
+        const auto readInput = [&]
+        {
+            while (peer->bytesAvailable()) {
+                const auto prefix = peer->peek(heartbeat.size());
+                if (heartbeat.startsWith(prefix)) {
+                    if (prefix.size() < heartbeat.size()) {
+                        return false;
+                    }
+                    peer->read(heartbeat.size());
+                } else if (prefix[0] == 0x37) {
+                    peer->read(1);   // Periodic power query.
+                } else {
+                    if (peer->bytesAvailable() < 18) {
+                        return false;
+                    }
+                    input += peer->read(18);
+                }
+            }
+            return input.size() >= expected.size();
+        };
+        QTRY_VERIFY(readInput());
+        QCOMPARE(input, expected);
+    }
+
     void connectSession()
     {
         connectSession(session);

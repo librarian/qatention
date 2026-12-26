@@ -70,9 +70,7 @@ private slots:
             0);
         QApplication::sendEvent(&console, &press);
         QApplication::sendEvent(&console, &release);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
-        QCOMPARE(
-            server.peer->readAll(),
+        server.compareInput(
             aten::keyEvent(usage, true) + aten::keyEvent(usage, false));
     }
 
@@ -90,7 +88,9 @@ private slots:
         console.setSession(&server.session);
         container.show();
         console.setFocus();
-        QTest::qWait(20);
+        // Reproduce slow Wine window activation with a heartbeat pending.
+        QTRY_VERIFY(
+            server.peer->bytesAvailable() >= aten::consoleHeartbeat().size());
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier);
         QKeyEvent release(
             QEvent::KeyRelease,
@@ -98,9 +98,7 @@ private slots:
             Qt::ShiftModifier);
         QApplication::sendEvent(&console, &press);
         QApplication::sendEvent(&console, &release);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
-        QCOMPARE(
-            server.peer->readAll(),
+        server.compareInput(
             aten::keyEvent(0x2b, true) + aten::keyEvent(0x2b, false));
         QVERIFY(console.hasFocus());
     }
@@ -119,8 +117,7 @@ private slots:
         const auto expected = keyEvent(0xe0, true) + keyEvent(0xe2, true) +
                               keyEvent(0x3a, true) + keyEvent(0x3a, false) +
                               keyEvent(0xe2, false) + keyEvent(0xe0, false);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= expected.size());
-        QCOMPARE(server.peer->readAll(), expected);
+        server.compareInput(expected);
     }
 
     void modifierClickAndFocusLoss()
@@ -146,8 +143,7 @@ private slots:
         const auto expected =
             aten::keyEvent(0xe0, true) + aten::pointerEvent(10, 10, 1) +
             aten::pointerEvent(10, 10, 0) + aten::keyEvent(0xe0, false);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= expected.size());
-        QCOMPARE(server.peer->readAll(), expected);
+        server.compareInput(expected);
     }
 
     void f11StaysRemote()
@@ -161,9 +157,7 @@ private slots:
         QApplication::sendEvent(&console, &f11);
         QVERIFY(f11.isAccepted());
         QTest::keyClick(&console, Qt::Key_F11);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
-        QCOMPARE(
-            server.peer->readAll(),
+        server.compareInput(
             aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
         QKeyEvent fullScreen(
             QEvent::ShortcutOverride,

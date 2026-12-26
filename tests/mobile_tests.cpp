@@ -52,12 +52,10 @@ private slots:
         frame.fill(Qt::black);
         server.session.frameReady(frame);
         video.pointer(10, 10, true);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 18);
-        server.peer->readAll();
+        server.compareInput(aten::pointerEvent(10, 10, 1));
         server.session.clearFrame();
         video.pointer(10, 10, false);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 18);
-        QCOMPARE(server.peer->readAll(), aten::pointerEvent(10, 10, 0));
+        server.compareInput(aten::pointerEvent(10, 10, 0));
     }
 
     void explicitlyForgetHostTrust()

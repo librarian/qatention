@@ -81,7 +81,7 @@ jobs:
       - name: Include Qt licenses
         run: |
           for name in LGPL-3.0-only GPL-3.0-only; do
-            curl --fail --location "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$name.txt" -o "openssl-android/$name.txt"
+            curl --fail --location --retry 4 "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$name.txt" -o "openssl-android/$name.txt"
           done
       - name: Build patched Android Qt WebSockets
         run: |

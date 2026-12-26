@@ -211,9 +211,7 @@ private slots:
             Qt::ControlModifier | Qt::AltModifier);
         QTRY_VERIFY(!window.isFullScreen());
         QTest::keyClick(console, Qt::Key_F11);
-        QTRY_VERIFY(server.peer->bytesAvailable() >= 36);
-        QCOMPARE(
-            server.peer->readAll(),
+        server.compareInput(
             aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
     }
 

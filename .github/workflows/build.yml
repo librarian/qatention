@@ -109,7 +109,7 @@ jobs:
         run: |
           mkdir -p dist/licenses/qt
           for name in LGPL-3.0-only GPL-3.0-only; do
-            curl --fail --location "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$name.txt" -o "dist/licenses/qt/$name.txt"
+            curl --fail --location --retry 4 "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$name.txt" -o "dist/licenses/qt/$name.txt"
           done
       - name: Test installed Linux application
         if: matrix.target == 'linux-x64'
