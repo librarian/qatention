@@ -427,7 +427,7 @@ void MegaRac::key(quint32 usage, bool down)
     }
     // Windows marks lock-off events for ATEN. USB HID needs the usage alone.
     if (usage == 0xff39 || usage == 0xff47 || usage == 0xff53) {
-        usage &= 0xff;
+        usage &= 0xffU;
     }
     if (down) {
         held.insert(usage);

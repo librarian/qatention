@@ -901,10 +901,10 @@ private slots:
         const auto release = packets.last().first().toByteArray();
         QCOMPARE(press.sliced(41), QByteArray::fromHex("0200000000000000"));
         QCOMPARE(release.sliced(41), QByteArray(8, 0));
-        for (const auto usage: {0x39, 0x47, 0x53}) {
+        for (const auto usage: {0x39U, 0x47U, 0x53U}) {
             packets.clear();
-            client.key(0xff00 | usage, true);
-            client.key(0xff00 | usage, false);
+            client.key(0xff00U | usage, true);
+            client.key(0xff00U | usage, false);
             QTRY_COMPARE(packets.size(), 2);
             QByteArray report(8, 0);
             report[2] = char(usage);
