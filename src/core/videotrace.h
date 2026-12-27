@@ -22,6 +22,13 @@ public:
     }
 
     bool record(QJsonObject event);
+    bool recordVideo(
+        const QByteArray& packet,
+        quint32 encoding,
+        const QImage& image,
+        bool changed,
+        int x = 0,
+        int y = 0);
 
 private:
     QFile file;

@@ -152,7 +152,8 @@ Use **Connection > Connect / Change server**. Connecting saves the named profile
 and credentials. Saved profiles appear in the dialog; manual tokens are saved too
 but may expire. Windows protects passwords with current-user DPAPI, like ATENtion.
 Existing plaintext Windows profiles migrate when saved. Linux stores credentials
-in an atomically written, owner-readable JSON file.
+in an atomically written, owner-readable JSON file. If a save would exceed
+the 1 MiB profile file limit, the previous file remains intact.
 
 Profiles are in Qt's application configuration directory:
 %LOCALAPPDATA%/qatention/QATENtion/profiles.json on Windows, or
@@ -198,7 +199,9 @@ Web login acquires fresh console tokens. Java-interface switching is opt-in.
 Automatic reconnect allows 30 attempts: five seconds between the first five,
 then thirty seconds. Receiving a console message resets the budget. Authentication
 rejection, invalid protocol and TLS validation failures stop retries. Manual-token
-connections do not automatically retry. Explicit disconnect unmounts media.
+connections do not automatically retry. An attached ISO keeps its original
+web session alive across reconnects. Later console sessions log out as they
+disconnect. Explicit disconnect unmounts media.
 
 **Logging** enables diagnostics, opens the log panel/file, and clears the log.
 Debug logging starts disabled on every launch on desktop and Android. Enabling it
@@ -206,6 +209,8 @@ applies only to the current app session.
 Credentials and typed keys are excluded. Files rotate at 10 MiB; the panel holds
 64K characters. An unsupported video packet may be captured beside the log and
 contains console pixels. Logs live in the application's local data directory.
+**Clear log** removes the current log, its rotated copy and the unsupported
+frame dump. Video traces saved in a folder you selected remain there.
 
 ## Diagnostic CLI
 
@@ -287,7 +292,9 @@ switch away and back. Keep the app open until the log reports that recording
 has stopped. ZIP the new `qatention-trace-*` directory for analysis.
 
 Each tab has a separate JSONL recording capped at 64 MiB, containing compressed
-screen pixels, decoded-image hashes, request types, timestamps, and input counts.
+screen pixels, decoded-image hashes, timestamps and input counts. ATEN traces
+also include frame requests. MegaRAC traces store reassembled ASPEED video
+packets in the same format used by the replay tool.
 These files contain screen content; use a non-sensitive console screen. They do
 not record web authentication or key values. The duplicate-endpoint full-frame
 workaround is disabled during recording and restored afterward; the selected
@@ -347,7 +354,8 @@ key sends immediately. Modifiers clear on disconnect or leaving the foreground.
 
 Video initially fits both the width and height of its viewport, preserving its
 aspect ratio. Pinch to zoom (up to 8x) and drag to pan/scroll, or use the +/− buttons.
-**Fit** resets zoom and pan. Taps click the remote console. Enable **Drag** when you need to drag the remote
+**Fit** resets zoom and pan. **Actual size** maps each source pixel to one
+display pixel at 1× zoom. Taps in the margins are ignored. Enable **Drag** when you need to drag the remote
 mouse instead of panning the view. Android system-bar and cutout insets are reserved around the interface.
 Logs can be viewed and copied from the Logs dialog.
 

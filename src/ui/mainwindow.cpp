@@ -337,7 +337,7 @@ MainWindow::Tab* MainWindow::addTab(const QString& name)
         &aten::Media::changed,
         t->session,
         [session = t->session, media = t->media]
-        { session->setKeepMedia(media->busy()); });
+        { session->setKeepMedia(media->hasImage()); });
     connect(t->media, &aten::Media::changed, this, &MainWindow::updateTabs);
     connect(console, &Console::isoDropped, this, &MainWindow::mountIso);
     tabs->setCurrentIndex(
@@ -358,7 +358,7 @@ void MainWindow::closeTab(int index)
     if (!t) {
         return;
     }
-    if (t->media->busy() &&
+    if (t->media->hasImage() &&
         QMessageBox::question(
             this,
             "Close session",
@@ -439,8 +439,9 @@ void MainWindow::updateTabs()
         action->setEnabled(active && active->session->powerControls());
     }
     mountAction->setEnabled(
-        active && active->session->mediaControls() && !active->media->busy());
-    unmountAction->setEnabled(active && active->media->busy());
+        active && active->session->mediaControls() &&
+        !active->media->hasImage());
+    unmountAction->setEnabled(active && active->media->hasImage());
     if (auto* status = findChild<QAction*>("mediaStatus")) {
         status->setText(active ? active->media->status() : "No session");
     }
@@ -907,6 +908,11 @@ void MainWindow::makeMenus()
     enabled->setCheckable(true);
     enabled->setChecked(log->enabled());
     connect(enabled, &QAction::toggled, log, &aten::DebugLog::setEnabled);
+    connect(
+        log,
+        &aten::DebugLog::enabledChanged,
+        enabled,
+        [this, enabled] { enabled->setChecked(log->enabled()); });
     logging->addAction(logDock->toggleViewAction());
     action(
         logging,
@@ -1152,7 +1158,7 @@ void MainWindow::connectionDialog()
                     "Enter a host, username and password (or tokens).");
                 return;
             }
-            if (t->media->busy() &&
+            if (t->media->hasImage() &&
                 QMessageBox::question(
                     &dialog,
                     "Change connection",
@@ -1313,7 +1319,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
     bool media = false;
     for (auto* t: sessions) {
-        media |= t->media->busy();
+        media |= t->media->hasImage();
     }
     if (media &&
         QMessageBox::question(this, "Quit", "Unmount all ISOs and quit?") !=

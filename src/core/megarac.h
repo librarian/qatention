@@ -47,6 +47,13 @@ signals:
     void ready(bool controlling);
     void failed(const QString& message, bool transient);
     void frameReady(const QImage& frame);
+    void videoDecoded(
+        const QByteArray& data,
+        bool chroma420,
+        quint8 quality,
+        quint8 advancedQuality,
+        bool changed,
+        const QImage& image);
     void powerState(int state);
     void powerResult(const QString& message);
 

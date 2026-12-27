@@ -126,6 +126,9 @@ void Media::mount(
     const QString& path,
     const QSslCertificate& certificate)
 {
+    if (probing()) {
+        unmount();
+    }
     if (busy()) {
         return;
     }

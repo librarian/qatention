@@ -129,6 +129,9 @@ private:
 class MobileVideo: public QQuickPaintedItem
 {
     Q_OBJECT
+    Q_PROPERTY(
+        QRectF targetRect READ targetRect WRITE setTargetRect NOTIFY
+            targetRectChanged)
     Q_PROPERTY(QSize frameSize READ frameSize NOTIFY frameSizeChanged)
     Q_PROPERTY(qreal zoom READ zoom NOTIFY zoomChanged)
     Q_PROPERTY(
@@ -144,6 +147,12 @@ public:
         return connection;
     }
 
+    QRectF targetRect() const
+    {
+        return target;
+    }
+
+    void setTargetRect(const QRectF& rect);
     void setSession(aten::Session* session);
     void paint(QPainter* painter) override;
 
@@ -167,11 +176,14 @@ public:
 signals:
     void sessionChanged();
     void zoomChanged();
+    void targetRectChanged();
     void frameSizeChanged();
 
 private:
     QPointer<aten::Session> connection;
     QImage frame;
+    QRectF target;
+    bool pressed = false, ignoredDrag = false;
     qreal magnification = 1;
     QPointF pan;
     void constrainPan();

@@ -73,6 +73,7 @@ private:
     qsizetype pasteAt = 0;
     QHash<quint64, quint32> held;
     QList<quint64> pendingModifiers;
+    Qt::MouseButtons forwardedButtons;
     void flushModifiers();
     QRectF imageRect() const;
     void pointer(QPointF point, Qt::MouseButtons buttons, int wheel = 0);

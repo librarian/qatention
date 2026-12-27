@@ -120,6 +120,22 @@ private slots:
         server.compareInput(expected);
     }
 
+    void marginClicksAndDragRelease()
+    {
+        MockConsole server;
+        server.connectSession();
+        Console console;
+        console.resize(800, 480);
+        console.setSession(&server.session);
+        emit server.session.frameReady(QImage(640, 480, QImage::Format_RGB32));
+        QTest::mouseClick(&console, Qt::LeftButton, {}, QPoint(10, 100));
+        QTest::mouseClick(&console, Qt::RightButton, {}, QPoint(780, 100));
+        QTest::mousePress(&console, Qt::LeftButton, {}, QPoint(120, 100));
+        QTest::mouseRelease(&console, Qt::LeftButton, {}, QPoint(780, 120));
+        server.compareInput(
+            aten::pointerEvent(40, 100, 1) + aten::pointerEvent(639, 120, 0));
+    }
+
     void modifierClickAndFocusLoss()
     {
         MockConsole server;

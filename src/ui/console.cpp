@@ -559,6 +559,9 @@ void Console::pointer(QPointF point, Qt::MouseButtons state, int wheel)
     if (!connection || rect.isEmpty()) {
         return;
     }
+    if (!rect.contains(point) && !forwardedButtons) {
+        return;
+    }
     int mask = (state.testFlag(Qt::LeftButton) ? 1U : 0U) |
                (state.testFlag(Qt::MiddleButton) ? 2U : 0U) |
                (state.testFlag(Qt::RightButton) ? 4U : 0U) | unsigned(wheel);
@@ -579,27 +582,37 @@ void Console::pointer(QPointF point, Qt::MouseButtons state, int wheel)
 void Console::mousePressEvent(QMouseEvent* e)
 {
     setFocus();
-    pointer(e->position(), e->buttons());
+    if (imageRect().contains(e->position())) {
+        forwardedButtons |= e->button();
+        pointer(e->position(), forwardedButtons);
+    }
     e->accept();
 }
 
 void Console::mouseReleaseEvent(QMouseEvent* e)
 {
-    pointer(e->position(), e->buttons());
+    if (forwardedButtons.testFlag(e->button())) {
+        // A drag started on the image must end even outside its bounds.
+        pointer(e->position(), forwardedButtons & ~e->button());
+        forwardedButtons &= ~e->button();
+    }
     e->accept();
 }
 
 void Console::mouseMoveEvent(QMouseEvent* e)
 {
-    pointer(e->position(), e->buttons());
+    pointer(e->position(), forwardedButtons);
     e->accept();
 }
 
 void Console::wheelEvent(QWheelEvent* e)
 {
-    if (e->angleDelta().y()) {
-        pointer(e->position(), e->buttons(), e->angleDelta().y() > 0 ? 8 : 16);
-        pointer(e->position(), e->buttons());
+    if (e->angleDelta().y() && imageRect().contains(e->position())) {
+        pointer(
+            e->position(),
+            forwardedButtons,
+            e->angleDelta().y() > 0 ? 8 : 16);
+        pointer(e->position(), forwardedButtons);
     }
     e->accept();
 }
@@ -609,6 +622,7 @@ void Console::release()
     pasteTimer.stop();
     pasteText.clear();
     pendingModifiers.clear();
+    forwardedButtons = {};
     held.clear();
     if (connection) {
         connection->releaseInput();

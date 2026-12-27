@@ -316,9 +316,19 @@ void MegaRac::video(QByteArrayView payload)
         if (decoder.image().size() != frameSize) {
             decoder.resize(frameSize);
         }
-        if (decoder
-                .decodeAspeed(compressed, chroma420, quality, advancedQuality))
-        {
+        const bool changed = decoder.decodeAspeed(
+            compressed,
+            chroma420,
+            quality,
+            advancedQuality);
+        emit videoDecoded(
+            compressed,
+            chroma420,
+            quality,
+            advancedQuality,
+            changed,
+            decoder.image());
+        if (changed) {
             emit frameReady(decoder.image());
         }
         compressed.clear();
@@ -458,9 +468,19 @@ void MegaRac::pointer(int x, int y, unsigned mask)
         qToLittleEndian(scale(point.x(), size().width()), report.data() + 1);
         qToLittleEndian(scale(point.y(), size().height()), report.data() + 3);
     } else {
-        const auto delta = point - mousePosition.value_or(point);
-        report[1] = char(qBound(-127, delta.x(), 127));
-        report[2] = char(qBound(-127, delta.y(), 127));
+        // A relative HID report carries only one signed byte per axis.
+        // Split the path proportionally and apply the wheel just once.
+        auto delta = point - mousePosition.value_or(point);
+        const int steps = (qMax(qAbs(delta.x()), qAbs(delta.y())) + 126) / 127;
+        for (int remaining = steps; remaining > 1; --remaining) {
+            const QPoint step(delta.x() / remaining, delta.y() / remaining);
+            report[1] = char(step.x());
+            report[2] = char(step.y());
+            hid(0x31, 0x20, 1, report);
+            delta -= step;
+        }
+        report[1] = char(delta.x());
+        report[2] = char(delta.y());
     }
     report.back() = char(wheel);
     mousePosition = point;

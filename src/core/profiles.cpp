@@ -13,6 +13,8 @@
 #include <wincrypt.h>
 #endif
 namespace aten {
+static constexpr qint64 MaxProfileBytes = 1024LL * 1024;
+
 QVariantMap Profiles::sanitize(const QVariantMap& options)
 {
     QVariantMap result;
@@ -46,7 +48,7 @@ Profiles::Profiles(QString filename, QObject* parent)
         return;
     }
     QJsonParseError parseError;
-    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024LL * 1024) {
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MaxProfileBytes) {
         readable = false;
         problem = "Cannot read profiles file: " + path;
         return;
@@ -154,6 +156,13 @@ bool Profiles::write(const QVariantList& next)
                 {"version", 1},
                 {"profiles", QJsonArray::fromVariantList(stored)}})
             .toJson();
+    if (bytes.size() > MaxProfileBytes) {
+        problem =
+            "Profiles exceed the 1 MiB file limit. Shorten the entry or remove "
+            "unused profiles.";
+        emit changed();
+        return false;
+    }
     if (!file.open(QIODevice::WriteOnly) ||
         !file.setPermissions(
             QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||

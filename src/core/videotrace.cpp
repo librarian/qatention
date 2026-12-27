@@ -50,6 +50,26 @@ bool VideoTrace::record(QJsonObject event)
     return true;
 }
 
+bool VideoTrace::recordVideo(
+    const QByteArray& packet,
+    quint32 encoding,
+    const QImage& image,
+    bool changed,
+    int x,
+    int y)
+{
+    return record(
+        {{"type", "video"},
+         {"width", image.width()},
+         {"height", image.height()},
+         {"x", x},
+         {"y", y},
+         {"encoding", double(encoding)},
+         {"payload", QString::fromLatin1(packet.toBase64())},
+         {"changed", changed},
+         {"imageSha256", QString::fromLatin1(imageHash(image))}});
+}
+
 QString replayVideoTrace(const QString& path, const QString& output)
 {
     QFile file(path);

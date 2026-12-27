@@ -471,8 +471,21 @@ void Mobile::background(bool active)
     applyViewSettings();
 }
 
+void MobileVideo::setTargetRect(const QRectF& rect)
+{
+    if (target == rect) {
+        return;
+    }
+    target = rect;
+    update();
+    emit targetRectChanged();
+}
+
 QRectF MobileVideo::imageRect() const
 {
+    if (!target.isEmpty()) {
+        return target;
+    }
     QSizeF size = frame.size();
     size.scale(boundingRect().size(), Qt::KeepAspectRatio);
     size *= magnification;
@@ -572,7 +585,18 @@ void MobileVideo::paint(QPainter* p)
     p->fillRect(boundingRect(), Qt::black);
     p->setRenderHint(QPainter::SmoothPixmapTransform, smooth());
     if (!frame.isNull()) {
-        p->drawImage(imageRect(), frame);
+        const auto dest = imageRect();
+        const auto visible = dest.intersected(boundingRect());
+        if (!visible.isEmpty()) {
+            const auto sx = frame.width() / dest.width();
+            const auto sy = frame.height() / dest.height();
+            const QRectF source(
+                (visible.x() - dest.x()) * sx,
+                (visible.y() - dest.y()) * sy,
+                visible.width() * sx,
+                visible.height() * sy);
+            p->drawImage(visible, frame, source);
+        }
     }
 }
 
@@ -583,8 +607,18 @@ void MobileVideo::pointer(qreal x, qreal y, bool down)
     }
     const auto r = imageRect();
     if (r.isEmpty()) {
+        if (pressed) {
+            release();
+        }
+        ignoredDrag = down;
         return;
     }
+    if (!pressed && (ignoredDrag || !down || !r.contains(QPointF(x, y)))) {
+        // A touch starting in the margin stays local until finger-up.
+        ignoredDrag = down;
+        return;
+    }
+    pressed = down;
     const int px = qBound(
         0,
         int((x - r.x()) * frame.width() / r.width()),
@@ -598,6 +632,7 @@ void MobileVideo::pointer(qreal x, qreal y, bool down)
 
 void MobileVideo::release()
 {
+    pressed = ignoredDrag = false;
     if (connection) {
         connection->releaseInput();
     }

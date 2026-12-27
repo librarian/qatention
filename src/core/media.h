@@ -38,6 +38,16 @@ public:
         return phase != Idle;
     }
 
+    bool hasImage() const
+    {
+        return cd != nullptr;
+    }
+
+    bool probing() const
+    {
+        return probeOnly && phase == Health;
+    }
+
     QString status() const
     {
         return message;

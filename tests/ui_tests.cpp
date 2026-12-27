@@ -215,6 +215,68 @@ private slots:
             aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
     }
 
+    void probingDoesNotActLikeMountedMedia()
+    {
+        QTemporaryDir dir;
+        aten::Profiles profiles(dir.filePath("profiles.json"));
+        aten::DebugLog log(dir.filePath("log"));
+        MainWindow window(&profiles, &log, true);
+        window.show();
+        auto* session = window.findChild<aten::Session*>();
+        auto* media = window.findChild<aten::Media*>();
+        QVERIFY(session && media);
+        MockConsole console;
+        session->setDisplay(11, 0);
+        console.connectSession(*session);
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost));
+        auto endpoint = session->mediaEndpoint();
+        endpoint.mediaPort = listener.serverPort();
+        QAction *mount = nullptr, *unmount = nullptr;
+        for (auto* action: window.findChildren<QAction*>()) {
+            if (action->text() == "Mount ISO…") {
+                mount = action;
+            }
+            if (action->text() == "Unmount ISO") {
+                unmount = action;
+            }
+        }
+        if (!mount || !unmount) {
+            QFAIL("Missing ISO actions");
+        }
+        media->probe(endpoint, false);
+        QVERIFY(media->probing());
+        QVERIFY(mount->isEnabled());
+        QVERIFY(!unmount->isEnabled());
+
+        QFile iso(dir.filePath("test.iso"));
+        QVERIFY(iso.open(QIODevice::WriteOnly));
+        QVERIFY(iso.resize(2048));
+        iso.close();
+        media->mount(endpoint, false, iso.fileName());
+        QVERIFY(!media->probing());
+        QVERIFY(media->hasImage());
+        QCOMPARE(media->path(), iso.fileName());
+        QVERIFY(!mount->isEnabled());
+        QVERIFY(unmount->isEnabled());
+        media->unmount();
+        media->probe(endpoint, false);
+        QVERIFY(media->probing());
+        QTimer::singleShot(
+            0,
+            &window,
+            []
+            {
+                if (auto* box = qobject_cast<QMessageBox*>(
+                        QApplication::activeModalWidget()))
+                {
+                    box->done(QMessageBox::No);
+                }
+            });
+        QVERIFY(window.close());
+        QVERIFY(!media->busy());
+    }
+
     void menusTabsAndView()
     {
         QTemporaryDir dir;
@@ -225,6 +287,19 @@ private slots:
         auto* tabs = window.findChild<QTabWidget*>();
         QVERIFY(tabs);
         QCOMPARE(tabs->count(), 1);
+        QAction* logging = nullptr;
+        for (auto* action: window.findChildren<QAction*>()) {
+            if (action->text() == "Enable debug logging") {
+                logging = action;
+            }
+        }
+        if (!logging) {
+            QFAIL("Missing debug logging action");
+        }
+        log.setEnabled(true);
+        QVERIFY(logging->isChecked());
+        logging->trigger();
+        QVERIFY(!log.enabled());
         const auto menus = window.menuBar()->actions();
         QCOMPARE(menus.size(), 8);
         QStringList expected = {

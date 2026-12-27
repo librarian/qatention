@@ -39,6 +39,33 @@ private slots:
         qmlRegisterType<MobileVideo>("Qatention.Native", 1, 0, "ConsoleVideo");
     }
 
+    void marginsAndPannedInput()
+    {
+        MockConsole server;
+        server.connectSession();
+        MobileVideo video;
+        video.setWidth(400);
+        video.setHeight(500);
+        video.setSession(&server.session);
+        emit server.session.frameReady(QImage(640, 480, QImage::Format_RGB32));
+        video.pointer(200, 20, true);
+        video.pointer(200, 200, true);
+        video.pointer(200, 200, false);
+        video.pointer(200, 250, true);
+        video.pointer(200, 450, false);
+        video.pointer(100, 250, true);
+        video.setWidth(0);
+        video.pointer(100, 250, false);
+        video.setWidth(400);
+        video.setTargetRect(QRectF(-300, -100, 1280, 960));
+        video.pointer(100, 50, true);
+        video.pointer(100, 50, false);
+        server.compareInput(
+            aten::pointerEvent(320, 240, 1) + aten::pointerEvent(320, 479, 0) +
+            aten::pointerEvent(160, 240, 1) + aten::pointerEvent(160, 240, 0) +
+            aten::pointerEvent(200, 75, 1) + aten::pointerEvent(200, 75, 0));
+    }
+
     void signalLossReleasesDrag()
     {
         MockConsole server;
@@ -143,7 +170,9 @@ private slots:
                 Q_ARG(QVariant, 100.0)));
         QCOMPARE(viewport->property("zoom").toDouble(), 2.0);
         QTest::qWait(30);
-        QVERIFY(video->width() > viewport->width());
+        QCOMPARE(video->width(), viewport->width());
+        QCOMPARE(video->height(), viewport->height());
+        QVERIFY(video->targetRect().width() > viewport->width());
         QVERIFY(QMetaObject::invokeMethod(viewport, "fit"));
         QCOMPARE(viewport->property("contentX").toDouble(), 0.0);
         QCOMPARE(qRound(video->width()), 393);
@@ -352,7 +381,49 @@ private slots:
         QTRY_VERIFY(!keyboard->isVisible());
         QTRY_VERIFY(viewport->height() > oldHeight);
         mobile.setViewOption("actualSize", true);
-        QTRY_COMPARE(qRound(video->width()), 1024);
+        const auto dpr = window->devicePixelRatio();
+        QTRY_COMPARE(qRound(video->targetRect().width() * dpr), 1024);
+        QCOMPARE(video->width(), viewport->width());
+        QImage small(160, 120, QImage::Format_RGB32);
+        small.fill(Qt::green);
+        emit mobile.session.frameReady(small);
+        QTRY_COMPARE(qRound(video->targetRect().width() * dpr), 160);
+        QTRY_COMPARE(qRound(video->targetRect().height() * dpr), 120);
+        QImage rendered(
+            int(video->width()),
+            int(video->height()),
+            QImage::Format_RGB32);
+        QPainter painter(&rendered);
+        video->paint(&painter);
+        painter.end();
+        QCOMPARE(
+            rendered.pixelColor(5, rendered.height() / 2),
+            QColor(Qt::black));
+        QCOMPARE(
+            rendered.pixelColor(rendered.width() / 2, rendered.height() / 2),
+            QColor(Qt::green));
+
+        QImage large(1920, 1080, QImage::Format_RGB32);
+        large.fill(Qt::red);
+        {
+            QPainter p(&large);
+            p.fillRect(960, 0, 960, 1080, Qt::blue);
+        }
+        emit mobile.session.frameReady(large);
+        QVERIFY(viewport->setProperty("zoom", 8.0));
+        QTRY_COMPARE(qRound(video->targetRect().width() * dpr), 15360);
+        QCOMPARE(video->width(), viewport->width());
+        QCOMPARE(video->height(), viewport->height());
+        const auto right =
+            viewport->property("contentWidth").toDouble() - viewport->width();
+        QVERIFY(viewport->setProperty("contentX", right));
+        QTRY_COMPARE(video->targetRect().left(), -right);
+        painter.begin(&rendered);
+        video->paint(&painter);
+        painter.end();
+        QCOMPARE(rendered.pixelColor(10, 10), QColor(Qt::blue));
+        QVERIFY(QMetaObject::invokeMethod(viewport, "fit"));
+        emit mobile.session.frameReady(frame);
         mobile.setViewOption("smooth", true);
         QTRY_VERIFY(video->smooth());
         mobile.setViewOption("actualSize", false);

@@ -56,9 +56,11 @@ ApplicationWindow {
             clip: true
             property real zoom: 1
             property bool mouseMode: false
-            readonly property real fitScale: mobile.viewSettings.actualSize ? 1 : Math.min(width / video.frameSize.width, height / video.frameSize.height)
-            contentWidth: Math.max(width, video.frameSize.width * fitScale * zoom)
-            contentHeight: Math.max(height, video.frameSize.height * fitScale * zoom)
+            readonly property real fitScale: mobile.viewSettings.actualSize ? 1 / Screen.devicePixelRatio : Math.min(width / video.frameSize.width, height / video.frameSize.height)
+            readonly property real imageWidth: video.frameSize.width * fitScale * zoom
+            readonly property real imageHeight: video.frameSize.height * fitScale * zoom
+            contentWidth: Math.max(width, imageWidth)
+            contentHeight: Math.max(height, imageHeight)
             boundsBehavior: Flickable.StopAtBounds
             interactive: !pinch.active && !mouseMode
             function constrain() {
@@ -80,7 +82,12 @@ ApplicationWindow {
             ConsoleVideo {
                 id: video
                 objectName: "consoleVideo"
-                width: viewport.contentWidth; height: viewport.contentHeight
+                // Keep the painted surface viewport-sized, even at 8x zoom.
+                x: viewport.contentX; y: viewport.contentY
+                width: viewport.width; height: viewport.height
+                targetRect: Qt.rect((viewport.contentWidth - viewport.imageWidth) / 2 - x,
+                                    (viewport.contentHeight - viewport.imageHeight) / 2 - y,
+                                    viewport.imageWidth, viewport.imageHeight)
                 session: connection
                 smooth: mobile.viewSettings.smooth
                 onFrameSizeChanged: viewport.fit()

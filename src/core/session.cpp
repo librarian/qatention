@@ -237,8 +237,10 @@ void Session::resetTransport()
                 manager,
                 &QObject::deleteLater);
         };
-        if (keepMedia) {
-            deferredLogouts.append(logout);
+        // The ISO belongs to the first login. Subsequent console reconnects
+        // get independent web sessions and must release them normally.
+        if (keepMedia && !deferredLogout) {
+            deferredLogout = logout;
         } else {
             logout();
         }
@@ -253,6 +255,8 @@ void Session::resetTransport()
     consoleCandidate = QSslCertificate();
     buffer.clear();
     launch = {};
+    sessionUsers.clear();
+    userBurst.clear();
     decoder.reset();
     pending = false;
     forceFull = false;
@@ -750,6 +754,33 @@ void Session::connectMegaRac(
         });
     connect(
         megaRac,
+        &MegaRac::videoDecoded,
+        this,
+        [this](
+            const QByteArray& data,
+            bool chroma420,
+            quint8 q,
+            quint8 advanced,
+            bool changed,
+            const QImage& image)
+        {
+            if (!videoTrace.active()) {
+                return;
+            }
+            // Wrap the assembled stream in the ASPEED header understood by
+            // the existing trace player. Never record the WebSocket envelope.
+            QByteArray packet(4, 0);
+            packet[0] = char(q);
+            packet[1] = char(advanced);
+            put16(packet, 2, chroma420 ? 0x1a6 : 0x1bc);
+            packet.append(data);
+            if (!videoTrace.recordVideo(packet, 0x57, image, changed)) {
+                emit diagnostic(
+                    "Video trace stopped: size limit or write error");
+            }
+        });
+    connect(
+        megaRac,
         &MegaRac::frameReady,
         this,
         [this](const QImage& image)
@@ -1066,8 +1097,6 @@ void Session::process()
                     powerPoll.start();
                     videoBytes = frames = 0;
                     powerState = -1;
-                    sessionUsers.clear();
-                    userBurst.clear();
                     send(consoleStartup());
                     // The initial full request below also covers a format
                     // change.
@@ -1166,20 +1195,13 @@ bool Session::consumeMessage()
                     }
                     const bool decoded = decoder->decode(packet, encoding);
                     changed |= decoded;
-                    if (videoTrace.active() &&
-                        !videoTrace.record(
-                            {{"type", "video"},
-                             {"width", decoder->image().width()},
-                             {"height", decoder->image().height()},
-                             {"x", x},
-                             {"y", y},
-                             {"encoding", double(encoding)},
-                             {"payload",
-                              QString::fromLatin1(packet.toBase64())},
-                             {"changed", decoded},
-                             {"imageSha256",
-                              QString::fromLatin1(
-                                  imageHash(decoder->image()))}}))
+                    if (videoTrace.active() && !videoTrace.recordVideo(
+                                                   packet,
+                                                   encoding,
+                                                   decoder->image(),
+                                                   decoded,
+                                                   x,
+                                                   y))
                     {
                         emit diagnostic(
                             "Video trace stopped: size limit or write error");
@@ -1611,12 +1633,10 @@ Session::~Session()
 void Session::setKeepMedia(bool value)
 {
     keepMedia = value;
-    if (!value) {
-        const auto pending = std::move(deferredLogouts);
-        deferredLogouts.clear();
-        for (const auto& logout: pending) {
-            logout();
-        }
+    if (!value && deferredLogout) {
+        auto logout = std::move(deferredLogout);
+        deferredLogout = {};
+        logout();
     }
 }
 }   // namespace aten

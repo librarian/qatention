@@ -22,6 +22,7 @@
 
 #include <atomic>
 #include <thread>
+#include <utility>
 
 using namespace aten;
 
@@ -50,6 +51,7 @@ class WebBmc: public QTcpServer
 {
 public:
     int logins = 0, logouts = 0, mediaRequests = 0;
+    QList<QByteArray> loggedOutCookies;
     QWebSocketServer* console = nullptr;
     bool reject = false;
     quint16 consolePort = 0;
@@ -102,6 +104,11 @@ public:
                 QByteArray body, headers;
                 if (data->startsWith("GET /cgi/logout.cgi")) {
                     ++logouts;
+                    for (const auto& line: data->split('\n')) {
+                        if (line.toLower().startsWith("cookie:")) {
+                            loggedOutCookies.append(line.mid(7).trimmed());
+                        }
+                    }
                 }
                 if (console && data->startsWith("POST /cgi/login.cgi")) {
                     socket->write(
@@ -122,7 +129,9 @@ public:
                 } else if (data->startsWith("POST /cgi/login.cgi")) {
                     ++logins;
                     if (!reject) {
-                        headers = "Set-Cookie: SID=test; Path=/\r\n";
+                        headers =
+                            "Set-Cookie: SID=" + QByteArray::number(logins) +
+                            "; Path=/\r\n";
                     }
                 } else if (data->startsWith("GET /cgi/url_redirect")) {
                     body =
@@ -494,6 +503,26 @@ private slots:
             QString("replacement"));
     }
 
+    void profileLimitPreservesLastReadableFile()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("profiles.json");
+        Profiles profiles(path);
+        QVERIFY(profiles.save("keep", {{"host", "server"}}));
+        QVERIFY(!profiles.save(
+            "large",
+            {{"host", "server"}, {"user", QString(1024LL * 1024, 'x')}}));
+        QVERIFY(profiles.error().contains("1 MiB"));
+        QCOMPARE(profiles.entries().size(), 1);
+        Profiles reopened(path);
+        QVERIFY(reopened.error().isEmpty());
+        QCOMPARE(reopened.entries().size(), 1);
+        QCOMPARE(
+            reopened.entries().first().toMap().value("name").toString(),
+            QString("keep"));
+        QVERIFY(profiles.save("small", {{"host", "other"}}));
+    }
+
     void profilesPersistCredentials()
     {
         QTemporaryDir dir;
@@ -571,9 +600,18 @@ private slots:
         log.setEnabled(true);
         QVERIFY(QFile::exists(dir.filePath("debug.1.log")));
         QVERIFY(QFileInfo(path).size() < 1024);
+        const auto dump = path + "-unsupported-frame.bin";
+        log.capture("first");
+        QVERIFY(QFile::exists(dump));
         log.clear();
         QVERIFY(log.text().isEmpty());
         QVERIFY(!QFile::exists(path));
+        QVERIFY(!QFile::exists(dir.filePath("debug.1.log")));
+        QVERIFY(!QFile::exists(dump));
+        log.capture("second");
+        QFile packet(dump);
+        QVERIFY(packet.open(QIODevice::ReadOnly));
+        QCOMPARE(packet.readAll(), QByteArray("second"));
     }
 
     void debugLogFailureAndHistory()
@@ -778,6 +816,26 @@ private slots:
         QVERIFY(session.information().contains(
             QString("localhost:%1").arg(bmc.serverPort())));
         QVERIFY(session.information().contains("MegaRAC (WSS)"));
+        QTemporaryDir dir;
+        const auto trace = dir.filePath("mega.jsonl");
+        QVERIFY(session.startVideoTrace(trace));
+        QSignalSpy frames(&session, &Session::frameReady);
+        // The ASPEED stream spans two WebSocket messages.
+        QByteArray header(88, 0);
+        qToLittleEndian(quint16(8), header.data() + 6);
+        qToLittleEndian(quint16(8), header.data() + 8);
+        qToLittleEndian(quint32(8), header.data() + 71);
+        peer->sendBinaryMessage(
+            QByteArray::fromHex("19005c0000000000") + header +
+            QByteArray::fromHex("00002053"));
+        peer->sendBinaryMessage(
+            QByteArray::fromHex("1900060000000000") + QByteArray(6, 0));
+        QTRY_COMPARE(frames.size(), 1);
+        session.stopVideoTrace();
+        const auto png = dir.filePath("replay.png");
+        QVERIFY(replayVideoTrace(trace, png)
+                    .contains("packets=1 compared=1 mismatches=0"));
+        QCOMPARE(QImage(png).pixel(0, 0), qRgb(255, 255, 255));
         session.close();
         Session::waitForShutdown({&session});
         QCOMPARE(bmc.logouts, 1);
@@ -918,6 +976,39 @@ private slots:
             checksum = quint8(checksum + quint8(byte));
         }
         QCOMPARE(checksum, 0);
+
+        packets.clear();
+        peer->sendBinaryMessage(packet(10, 0, QByteArray(1, 1)));
+        qToLittleEndian(quint16(640), header.data() + 6);
+        qToLittleEndian(quint16(480), header.data() + 8);
+        peer->sendBinaryMessage(packet(25, 0, header + white));
+        QTRY_COMPARE(frames.size(), 2);
+        client.pointer(0, 0, 0);
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(
+            packets.takeFirst().first().toByteArray().sliced(41),
+            QByteArray(4, 0));
+        for (const int direction: {1, -1}) {
+            client.pointer(direction > 0 ? 500 : 0, direction > 0 ? 400 : 0, 9);
+            QTRY_COMPARE(packets.size(), 4);
+            QPoint total;
+            int scroll = 0;
+            for (const auto& event: std::as_const(packets)) {
+                const auto report = event.first().toByteArray().sliced(41);
+                QCOMPARE(report.size(), 4);
+                QCOMPARE(report[0], char(1));
+                total += QPoint(qint8(report[1]), qint8(report[2]));
+                scroll += qint8(report[3]);
+            }
+            QCOMPARE(total, QPoint(500 * direction, 400 * direction));
+            QCOMPARE(scroll, 1);
+            packets.clear();
+        }
+        client.releaseInput();
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(
+            packets.takeFirst().first().toByteArray().sliced(41),
+            QByteArray(4, 0));
         QCOMPARE(failures.size(), 0);
         client.close();
     }
@@ -1209,8 +1300,10 @@ private slots:
         QVERIFY(!peer->readAll().contains(keyEvent(4, true)));
         // The native ATEN client treats (1, 1) as an explicit control grant.
         put32(deny, 5, 1);
+        deny.replace(9, 7, "1 ADMIN");
         peer->write(deny);
         QTRY_VERIFY(s.status().contains("controlling"));
+        QCOMPARE(s.users(), QStringList{"1 ADMIN"});
         s.key(4, true);
         s.key(4, false);
         QTRY_VERIFY(peer->bytesAvailable() >= keyEvent(4, true).size() * 2);
@@ -1224,6 +1317,7 @@ private slots:
         peer->write(huge);
         QTRY_VERIFY(!s.busy());
         QVERIFY(s.status().contains("too large"));
+        QVERIFY(s.users().isEmpty());
     }
 
     void reconnectFreshTokensAndCancel()
@@ -1280,12 +1374,17 @@ private slots:
             web.logouts,
             0);   // A mounted ISO keeps the previous web login alive.
         QVERIFY(s.logoutPending());
+        peer->abort();
+        QTRY_VERIFY(s.status().contains("reconnect 2/30"));
+        // Only the original ISO owner can remain logged in.
+        QTRY_COMPARE(web.logouts, 1);
+        QCOMPARE(web.loggedOutCookies, QList<QByteArray>{"SID=2"});
+        QVERIFY(s.logoutPending());
         QTimer::singleShot(50, &s, [&s] { s.setKeepMedia(false); });
         Session::waitForShutdown({&s});
         QVERIFY(!s.logoutPending());
-        QCOMPARE(web.logouts, 1);
-        peer->abort();
-        QTRY_VERIFY(s.status().contains("reconnect 2/30"));
+        QCOMPARE(web.logouts, 2);
+        QCOMPARE(web.loggedOutCookies.last(), QByteArray("SID=1"));
         s.close();
         QTest::qWait(5200);
         QCOMPARE(web.logins, 2);

@@ -111,8 +111,18 @@ void DebugLog::clear()
 {
     logger.reset();
     lines.clear();
-    if (QFile::exists(filePath) && !QFile::remove(filePath)) {
-        appendHistory("Cannot clear log file.\n");
+    captured = false;
+    const QFileInfo info(filePath);
+    const auto suffix = info.suffix();
+    const auto rotated = info.dir().filePath(
+        info.completeBaseName() + ".1" +
+        (suffix.isEmpty() ? QString() : "." + suffix));
+    for (const auto& path:
+         {filePath, rotated, filePath + "-unsupported-frame.bin"})
+    {
+        if (QFile::exists(path) && !QFile::remove(path)) {
+            appendHistory("Cannot clear log file: " + path + "\n");
+        }
     }
     emit changed();
 }

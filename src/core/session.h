@@ -39,7 +39,7 @@ public:
 
     bool logoutPending() const
     {
-        return activeLogouts > 0 || !deferredLogouts.isEmpty();
+        return activeLogouts > 0 || bool(deferredLogout);
     }
 
     bool busy() const
@@ -144,7 +144,7 @@ private:
     };
     bool keepMedia = false;
     int activeLogouts = 0;
-    QList<std::function<void()>> deferredLogouts;
+    std::function<void()> deferredLogout;
     Phase phase = Phase::Idle;
     QString statusText = "Disconnected", tlsFailure;
     QPointer<QSslSocket> socket;
