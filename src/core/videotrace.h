@@ -34,6 +34,14 @@ private:
     QFile file;
 };
 
+struct ReplayResult
+{
+    int packets = 0, compared = 0, mismatches = 0;
+    QByteArray finalHash;
+};
+
+ReplayResult verifyVideoTrace(const QString& path, const QString& output = {});
+
 // Replays a bounded trace offline and compares every recorded output hash.
 QString replayVideoTrace(const QString& path, const QString& output = {});
 }   // namespace aten

@@ -87,6 +87,10 @@ No signing credentials are required for these development builds.
 Linux still needs system graphics/input libraries (including libxkbcommon, X11/XCB,
 OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspace.
 
+See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
+the offscreen checker against a real ATEN or MegaRAC controller, or boot
+a disposable guest with a simulated IPMI BMC and verify its screen changes.
+
 ### Managed native dependencies
 
 `third_party/vcpkg` is an upstream Git submodule pinned to the same commit as

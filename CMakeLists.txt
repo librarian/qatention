@@ -166,6 +166,22 @@ if(BUILD_TESTING)
     set_tests_properties(core PROPERTIES RESOURCE_LOCK aia_test_port ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     if(NOT CMAKE_CROSSCOMPILING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        # Only the loopback fixture runs by default. Live BMCs require explicit credentials.
+        qt_add_executable(qatention-hardware-check tests/hardware_check.cpp
+            src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/console.cpp src/ui/console.h)
+        target_link_libraries(qatention-hardware-check PRIVATE qatention_core Qt6::Widgets Qt6::Test)
+        add_test(NAME hardware_fixture COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/hardware_fixture.py $<TARGET_FILE:qatention-hardware-check>)
+        set_tests_properties(hardware_fixture PROPERTIES TIMEOUT 45)
+        option(QATENTION_QEMU_TEST "Run the local QEMU IPMI and console integration test" OFF)
+        if(QATENTION_QEMU_TEST)
+            find_program(QEMU_SYSTEM_X86_64 qemu-system-x86_64 REQUIRED)
+            find_program(NASM nasm REQUIRED)
+            add_test(NAME qemu_console COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/qemu_console.py $<TARGET_FILE:qatention-hardware-check>
+                ${QEMU_SYSTEM_X86_64} ${NASM})
+            set_tests_properties(qemu_console PROPERTIES TIMEOUT 45)
+        endif()
         add_test(NAME capture_shutdown COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/capture_shutdown_test.py $<TARGET_FILE:qatention-capture>)
         set_tests_properties(capture_shutdown PROPERTIES TIMEOUT 30)

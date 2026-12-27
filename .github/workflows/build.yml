@@ -45,6 +45,9 @@ jobs:
         run: python3 scripts/release_version.py check-source
       - name: Linux build dependencies
         run: sudo apt-get update && sudo apt-get install -y autoconf autoconf-archive automake libtool pkg-config python3-venv zip ninja-build libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-image0 libxcb-render-util0
+      - name: QEMU console test dependencies
+        if: matrix.target == 'linux-x64'
+        run: sudo apt-get install -y --no-install-recommends qemu-system-x86 nasm
       - name: Windows cross-build dependencies
         if: matrix.target == 'windows-x64'
         run: sudo apt-get install -y g++-mingw-w64-x86-64-posix wine64 wine xvfb xauth
@@ -87,6 +90,8 @@ jobs:
                    "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$PWD/cmake/toolchains/mingw64.cmake"
                    "-DCMAKE_PREFIX_PATH=$PWD/qt-windows/6.8.3/mingw_64"
                    "-DQT_HOST_PATH=$QT_ROOT_DIR")
+          else
+            args+=(-DQATENTION_QEMU_TEST=ON)
           fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "${args[@]}"
       - name: Build

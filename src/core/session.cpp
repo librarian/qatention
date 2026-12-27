@@ -207,8 +207,20 @@ void Session::resetTransport()
                     networkReply,
                     &QNetworkReply::finished,
                     owner,
-                    [owner]
+                    [owner, networkReply]
                     {
+                        const int status =
+                            networkReply
+                                ->attribute(
+                                    QNetworkRequest::HttpStatusCodeAttribute)
+                                .toInt();
+                        emit owner->logoutResult(
+                            status,
+                            networkReply->error() == QNetworkReply::NoError &&
+                                status >= 200 && status < 300);
+                        if (!owner) {
+                            return;
+                        }
                         --owner->activeLogouts;
                         if (!owner->logoutPending()) {
                             emit owner->logoutsFinished();

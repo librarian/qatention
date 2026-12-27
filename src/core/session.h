@@ -114,6 +114,7 @@ public:
 
     void pointer(int x, int y, int buttons);
 signals:
+    void logoutResult(int httpStatus, bool succeeded);
     void logoutsFinished();
     void consoleCertificateUntrusted(
         const QString& host,

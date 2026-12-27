@@ -70,7 +70,7 @@ bool VideoTrace::recordVideo(
          {"imageSha256", QString::fromLatin1(imageHash(image))}});
 }
 
-QString replayVideoTrace(const QString& path, const QString& output)
+ReplayResult verifyVideoTrace(const QString& path, const QString& output)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > Limit) {
@@ -136,10 +136,16 @@ QString replayVideoTrace(const QString& path, const QString& output)
     {
         throw Error("Cannot save replay PNG (output must not exist)");
     }
+    return {packets, compared, mismatches, imageHash(lastImage)};
+}
+
+QString replayVideoTrace(const QString& path, const QString& output)
+{
+    const auto result = verifyVideoTrace(path, output);
     return QString("packets=%1 compared=%2 mismatches=%3 finalSha256=%4")
-        .arg(packets)
-        .arg(compared)
-        .arg(mismatches)
-        .arg(QString::fromLatin1(imageHash(lastImage)));
+        .arg(result.packets)
+        .arg(result.compared)
+        .arg(result.mismatches)
+        .arg(QString::fromLatin1(result.finalHash));
 }
 }   // namespace aten
