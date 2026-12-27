@@ -78,10 +78,11 @@ the new blue screen. A loopback server encodes the two VGA captures as ATEN
 Hermon RGB555 frames. The test checks both decoded image hashes independently.
 
 QEMU supplies the guest, VGA and IPMI device. The test server supplies the
-vendor login and video protocol. The separate X10 test below runs the vendor firmware. Physical controllers
-are still needed to validate real hardware and MegaRAC streaming.
+vendor login and video protocol. The tests below run vendor firmware with
+emulated peripherals. Physical controllers are still needed to validate
+board-specific behavior.
 
-## Supermicro X10 firmware in QEMU
+## Supermicro X10 and ASUS W880 firmware in QEMU
 
 The Desktop builds workflow runs a separate Ubuntu job on pull requests,
 main pushes, manual builds and release preparation. It checks out a pinned
@@ -89,10 +90,15 @@ revision of [the ASPEED fork](https://github.com/librarian/aspeed-qemu),
 builds the ARM and x86 emulators on a cache miss, and always compiles the
 clients against the QATENtion revision under test. Change `QEMU_REV` in
 [`build.yml`](../.github/workflows/build.yml) to update the emulator.
-The cache contains only the emulator kit. The job downloads the
+The cache contains only the emulator kit. Both vendor packages are
+downloaded at runtime into temporary directories and removed on exit.
+A download or checksum failure fails the job.
+
+### Supermicro X10
+
+The job downloads the
 [Supermicro X10SDV 4.07 firmware](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X10SDV-6C%2B-TLN4F/BMC)
-into a temporary directory, verifies both the bundle and raw image SHA-256,
-and deletes them on exit. A download or checksum failure fails the job.
+and verifies the SHA-256 of both the bundle and the raw image.
 
 The tests run under software emulation (TCG), with no dependence on KVM,
 physical devices, GitHub secrets or a production BMC password. After the
@@ -122,3 +128,31 @@ bash scripts/test_aspeed.sh "$KIT" build-x10 "$IMAGE" \
 
 Use a readable kernel image. To use a different installed kernel, supply
 its module release as the sixth argument.
+
+### ASUS Pro WS W880-ACE SE
+
+The ASUS step runs even if the X10 tests fail. It uses two disposable
+AST2600 snapshots of [ASUS BMC 2.2.7](https://www.asus.com/motherboards-components/motherboards/workstation/pro-ws-w880-ace-se/helpdesk_bios?model2Name=Pro-WS-W880-ACE-SE).
+Both launchers verify the ZIP against the SHA-256 pinned in the kit.
+Each sets up a temporary password and trusts the guest certificate only
+for that run. Network namespaces keep the BMC address on local loopback.
+
+- Check HTTPS and Redfish, then verify MegaRAC login, video refresh,
+  trace replay and logout on green and blue x86 guest screens.
+- Send Space and mouse events through QATENtion and check Linux input
+  events. Read and checksum a random file on a redirected ISO and verify
+  removal. Check power on, reset, ACPI shutdown, forced off and restart
+  against the guest boot count and reported power state.
+
+Use the same kit and build dependencies as X10, plus Python 3.13 or newer,
+iproute2 and Linux with unprivileged user and network namespaces enabled.
+Set `ASUS` to the original `Z890-W880-ASUS-2.2.7.zip`. Enable testing to
+build the desktop hardware checker alongside the ASUS I/O client.
+
+```sh
+cmake -S "$KIT/qatention/usb-key" -B build-asus -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DQATENTION_SOURCE="$PWD"
+cmake --build build-asus --target qatention-hardware-check asus-client
+bash scripts/test_asus.sh "$KIT" build-asus "$ASUS" \
+  "/boot/vmlinuz-$(uname -r)" /bin/busybox
+```

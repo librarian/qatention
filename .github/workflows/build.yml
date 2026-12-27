@@ -128,11 +128,11 @@ jobs:
           if-no-files-found: error
 
   aspeed:
-    name: Supermicro X10 firmware and x86 host
+    name: Supermicro X10 and ASUS W880 firmware with x86 hosts
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
-      QEMU_REV: 9ed19aef35564dddf55d34445bc0bb2aaa588251
+      QEMU_REV: 03b3b0e1e18645113b90d87925123fe8aaa3ec1f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,7 +153,7 @@ jobs:
             python3-setuptools python3-wheel libglib2.0-dev libpixman-1-dev \
             libslirp-dev libusbredirparser-dev libseccomp-dev libfdt-dev zlib1g-dev bison flex \
             libnss3-dev libspdlog-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
-            nasm xorriso cpio kmod busybox-static zstd linux-image-generic
+            nasm xorriso cpio kmod busybox-static zstd linux-image-generic iproute2
       - name: Cache the firmware-free emulator kit
         id: emulator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -187,13 +187,19 @@ jobs:
           arch: linux_gcc_64
           modules: qtwebsockets
           cache: true
-      - name: Build QATENtion and its iKVM test clients
+      - name: Set up Python with TLS chain support for the ASUS test
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Build QATENtion and the firmware test clients
+        id: clients
         run: |
           test "$(cat "$RUNNER_TEMP/kit/REVISION")" = "$QEMU_REV"
           cmake -S "$RUNNER_TEMP/kit/qatention/usb-key" -B "$RUNNER_TEMP/clients" \
-            -G Ninja -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
-          cmake --build "$RUNNER_TEMP/clients" --parallel 3 --target qatention-capture usb-key power-client
-      - name: Verify iKVM, USB keyboard, virtual CD and power control
+            -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DQATENTION_SOURCE="$PWD"
+          cmake --build "$RUNNER_TEMP/clients" --parallel 3 --target \
+            qatention-capture usb-key power-client qatention-hardware-check asus-client
+      - name: Verify Supermicro X10 iKVM, USB keyboard, virtual CD and power control
         run: |
           lab=$(mktemp -d)
           trap 'rm -rf "$lab"' EXIT
@@ -202,3 +208,16 @@ jobs:
           bash scripts/fetch_x10.sh "$lab"
           bash scripts/test_aspeed.sh "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
             "$lab/bmc.bin" "$lab/vmlinuz" /bin/busybox "${kernel#/boot/vmlinuz-}"
+      - name: Verify ASUS W880 MegaRAC video, USB input, virtual CD and power control
+        if: ${{ !cancelled() && steps.clients.outcome == 'success' }}
+        run: |
+          umask 077
+          lab=$(mktemp -d)
+          trap 'rm -rf "$lab"' EXIT
+          kernel=$(find /boot -name 'vmlinuz-*-generic' | sort -V | tail -1)
+          sudo install -m 0644 "$kernel" "$lab/vmlinuz"
+          # Both launchers verify the pinned archive SHA-256 before extraction.
+          curl -fsSL --retry 4 --max-time 150 -o "$lab/asus.zip" \
+            https://dlcdnets.asus.com/pub/ASUS/mb/LGA1851/Pro_WS_W880-ACE_SE/Z890-W880-ASUS-2.2.7.zip
+          bash scripts/test_asus.sh "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
+            "$lab/asus.zip" "$lab/vmlinuz" /bin/busybox "${kernel#/boot/vmlinuz-}"
