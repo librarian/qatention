@@ -1,0 +1,3 @@
+Attribution correction for issue #17. The legacy Supermicro client certificate fallback and TLS test fixture adapt the patch submitted by @darkfritz2.
+
+Co-authored-by: darkfritz2 <9511979+darkfritz2@users.noreply.github.com>
