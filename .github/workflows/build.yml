@@ -126,3 +126,79 @@ jobs:
           path: qatention-${{ matrix.target }}.zip
           archive: false
           if-no-files-found: error
+
+  aspeed:
+    name: Supermicro X10 firmware and x86 host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      QEMU_REV: f74891c39742cd4c5ba97ae94649095329bc8769
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release source
+        if: inputs.release_sha != ''
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: python3 scripts/release_version.py check-source
+      - name: Install emulator, guest and client dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build pkg-config python3-venv python3-pip \
+            python3-setuptools python3-wheel libglib2.0-dev libpixman-1-dev \
+            libslirp-dev libusbredirparser-dev libseccomp-dev libfdt-dev zlib1g-dev bison flex \
+            libnss3-dev libspdlog-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
+            nasm xorriso cpio kmod busybox-static zstd linux-image-generic
+      - name: Cache the firmware-free emulator kit
+        id: emulator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kit
+          key: aspeed-ubuntu24-x64-v1-${{ env.QEMU_REV }}
+      - name: Check out the pinned QEMU fork
+        if: steps.emulator.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: librarian/aspeed-qemu
+          ref: ${{ env.QEMU_REV }}
+          path: aspeed-qemu
+          persist-credentials: false
+      - name: Build ARM BMC and x86 host
+        if: steps.emulator.outputs.cache-hit != 'true'
+        working-directory: aspeed-qemu
+        run: |
+          test "$(git rev-parse HEAD)" = "$QEMU_REV"
+          scripts/qatention/build.sh build
+          timeout 180 scripts/qatention/test-usb.sh build
+          kit="$RUNNER_TEMP/kit"
+          mkdir -p "$kit/bin" "$kit/share/qemu"
+          cp build/qemu-system-{arm,x86_64} "$kit/bin/"
+          cp pc-bios/{bios.bin,bios-256k.bin,vgabios-stdvga.bin,kvmvapic.bin,linuxboot_dma.bin} "$kit/share/qemu/"
+          cp -r scripts/qatention "$kit/"
+          git rev-parse HEAD > "$kit/REVISION"
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.8.3'
+          arch: linux_gcc_64
+          modules: qtwebsockets
+          cache: true
+      - name: Build QATENtion and its iKVM test clients
+        run: |
+          test "$(cat "$RUNNER_TEMP/kit/REVISION")" = "$QEMU_REV"
+          cmake -S "$RUNNER_TEMP/kit/qatention/usb-key" -B "$RUNNER_TEMP/clients" \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
+          cmake --build "$RUNNER_TEMP/clients" --parallel 3 --target qatention-capture usb-key power-client
+      - name: Verify iKVM, USB keyboard, virtual CD and power control
+        run: |
+          lab=$(mktemp -d)
+          trap 'rm -rf "$lab"' EXIT
+          kernel=$(find /boot -name 'vmlinuz-*-generic' | sort -V | tail -1)
+          sudo install -m 0644 "$kernel" "$lab/vmlinuz"
+          bash scripts/fetch_x10.sh "$lab"
+          bash scripts/test_aspeed.sh "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
+            "$lab/bmc.bin" "$lab/vmlinuz" /bin/busybox "${kernel#/boot/vmlinuz-}"

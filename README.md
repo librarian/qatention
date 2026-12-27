@@ -90,6 +90,8 @@ OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspa
 See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
 the offscreen checker against a real ATEN or MegaRAC controller, or boot
 a disposable guest with a simulated IPMI BMC and verify its screen changes.
+Linux CI also runs [Supermicro X10 firmware in QEMU](docs/HARDWARE_TESTS.md#supermicro-x10-firmware-in-qemu)
+to test iKVM video, USB input, virtual media and host power control.
 
 ### Managed native dependencies
 

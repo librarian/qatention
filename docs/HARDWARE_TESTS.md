@@ -78,5 +78,47 @@ the new blue screen. A loopback server encodes the two VGA captures as ATEN
 Hermon RGB555 frames. The test checks both decoded image hashes independently.
 
 QEMU supplies the guest, VGA and IPMI device. The test server supplies the
-vendor login and video protocol. Real controllers are still needed to check
-vendor firmware, MegaRAC streaming and physical input delivery.
+vendor login and video protocol. The separate X10 test below runs the vendor firmware. Physical controllers
+are still needed to validate real hardware and MegaRAC streaming.
+
+## Supermicro X10 firmware in QEMU
+
+The Desktop builds workflow runs a separate Ubuntu job on pull requests,
+main pushes, manual builds and release preparation. It checks out a pinned
+revision of [the ASPEED fork](https://github.com/librarian/aspeed-qemu),
+builds the ARM and x86 emulators on a cache miss, and always compiles the
+clients against the QATENtion revision under test. Change `QEMU_REV` in
+[`build.yml`](../.github/workflows/build.yml) to update the emulator.
+The cache contains only the emulator kit. The job downloads the
+[Supermicro X10SDV 4.07 firmware](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X10SDV-6C%2B-TLN4F/BMC)
+into a temporary directory, verifies both the bundle and raw image SHA-256,
+and deletes them on exit. A download or checksum failure fails the job.
+
+The tests run under software emulation (TCG), with no dependence on KVM,
+physical devices, GitHub secrets or a production BMC password. After the
+firmware-free checks, four fresh BMC snapshots use the same local ports
+in sequence (TCP 38443, 5900 and 38623).
+
+- Verify green and blue iKVM frames with a key sent via QMP.
+- Send Space through QATENtion and the firmware USB keyboard instead.
+- Read a random file through a virtual CD, compare its checksum, and
+  verify the guest sees the drive disappear when the client detaches.
+- Boot Linux, reset it, shut it down via ACPI, force power off and boot
+  again. Compare QATENtion's reported state with the guest and VM process.
+
+To reproduce on Linux x86-64, extract the matching fork workflow kit
+and set `KIT` to its absolute directory, containing `bin`, `share` and
+`qatention`. Set `IMAGE` to the raw 4.07 file. Use the Qt, NSS and spdlog
+development dependencies plus NASM, static BusyBox, kmod, cpio, xorriso
+and the module decompressor. See the kit README for kernel requirements.
+
+```sh
+cmake -S "$KIT/qatention/usb-key" -B build-x10 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
+cmake --build build-x10 --target qatention-capture usb-key power-client
+bash scripts/test_aspeed.sh "$KIT" build-x10 "$IMAGE" \
+  "/boot/vmlinuz-$(uname -r)" /bin/busybox
+```
+
+Use a readable kernel image. To use a different installed kernel, supply
+its module release as the sixth argument.
