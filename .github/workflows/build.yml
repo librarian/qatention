@@ -132,7 +132,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      QEMU_REV: 03b3b0e1e18645113b90d87925123fe8aaa3ec1f
+      QEMU_REV: e00e3bba24c569596335d29d1e85620dd612d7af
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,7 +213,25 @@ jobs:
         run: |
           umask 077
           lab=$(mktemp -d)
-          trap 'rm -rf "$lab"' EXIT
+          # Ubuntu 24.04 restricts capabilities inside new user namespaces.
+          # Allow the setup-python interpreter to configure private loopback.
+          cleanup() {
+            if [[ -f "$lab/profile" ]]; then
+              sudo apparmor_parser -R "$lab/profile"
+            fi
+            rm -rf "$lab"
+          }
+          trap cleanup EXIT
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            cat > "$lab/profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile qatention-asus "$(realpath "$(command -v python3)")" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$lab/profile"
+          fi
           kernel=$(find /boot -name 'vmlinuz-*-generic' | sort -V | tail -1)
           sudo install -m 0644 "$kernel" "$lab/vmlinuz"
           # Both launchers verify the pinned archive SHA-256 before extraction.
