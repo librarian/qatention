@@ -104,9 +104,9 @@ Linux still needs system graphics/input libraries (including libxkbcommon, X11/X
 OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspace.
 
 See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
-the offscreen checker against a real ATEN or MegaRAC controller, or boot
+the offscreen checker against a real ATEN, Supermicro or MegaRAC controller, or boot
 a disposable guest with a simulated IPMI BMC and verify its screen changes.
-Linux CI also runs [Supermicro X10 and ASUS W880 firmware in QEMU](docs/HARDWARE_TESTS.md#supermicro-x10-and-asus-w880-firmware-in-qemu)
+Linux CI also runs [Supermicro X10, X12, X13 and ASUS W880 firmware in QEMU](docs/HARDWARE_TESTS.md#vendor-firmware-in-qemu)
 to test iKVM video, USB input, virtual media and host power control.
 
 ### Managed native dependencies

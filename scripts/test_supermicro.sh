@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run a pinned Supermicro AST2600 image with a disposable x86 Linux host.
+set -euo pipefail
+umask 077
+board=${1:?X12 or X13}
+kit=$(realpath "${2:?emulator kit}")
+clients=$(realpath "${3:?client build directory}")
+kernel=${4:?Linux kernel}
+busybox=${5:?static BusyBox}
+release=${6:?kernel release}
+case "$board" in
+    X12) package=32914/X12STH-F-LN4F-SYS_2.6_AS01.06.18_SAA1.6.0-p7.zip ;;
+    X13) package=32535/BMC_X13AST2600-F201MS_20260911_01.04.23_STDsph.zip ;;
+    *) echo "Unsupported board: $board" >&2; exit 2 ;;
+esac
+
+lab=$(mktemp -d)
+trap 'rm -rf "$lab"' EXIT
+archive=${7:-}
+if [[ -z $archive ]]; then
+    archive="$lab/package.zip"
+    curl -fsSL --retry 4 --max-time 360 --retry-max-time 420 -o "$archive" \
+        "https://www.supermicro.com/Bios/softfiles/$package"
+fi
+# The pinned launcher checks both the archive and the extracted flash image.
+timeout -s INT -k 15s 15m python3 -Bu "$kit/qatention/supermicro.py" \
+    "$kit/bin" "$board" "$archive" --client "$clients/asus-client" \
+    --kernel "$kernel" --busybox "$busybox" --release "$release" --accel tcg

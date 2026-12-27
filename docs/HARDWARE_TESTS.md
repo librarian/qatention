@@ -83,7 +83,7 @@ vendor login and video protocol. The tests below run vendor firmware with
 emulated peripherals. Physical controllers are still needed to validate
 board-specific behavior.
 
-## Supermicro X10 and ASUS W880 firmware in QEMU
+## Vendor firmware in QEMU
 
 The Desktop builds workflow runs a separate Ubuntu job on pull requests,
 main pushes, manual builds and release preparation. It checks out a pinned
@@ -91,7 +91,7 @@ revision of [the ASPEED fork](https://github.com/librarian/aspeed-qemu),
 builds the ARM and x86 emulators on a cache miss, and always compiles the
 clients against the QATENtion revision under test. Change `QEMU_REV` in
 [`build.yml`](../.github/workflows/build.yml) to update the emulator.
-The cache contains only the emulator kit. Both vendor packages are
+The cache contains only the emulator kit. Vendor packages are
 downloaded at runtime into temporary directories and removed on exit.
 A download or checksum failure fails the job.
 
@@ -132,7 +132,7 @@ its module release as the sixth argument.
 
 ### ASUS Pro WS W880-ACE SE
 
-The ASUS step runs even if the X10 tests fail. It uses two disposable
+The ASUS step runs even if a Supermicro test fails. It uses two disposable
 AST2600 snapshots of [ASUS BMC 2.2.7](https://www.asus.com/motherboards-components/motherboards/workstation/pro-ws-w880-ace-se/helpdesk_bios?model2Name=Pro-WS-W880-ACE-SE).
 Both launchers verify the ZIP against the SHA-256 pinned in the kit.
 Each sets up a temporary password and trusts the guest certificate only
@@ -158,25 +158,50 @@ bash scripts/test_asus.sh "$KIT" build-asus "$ASUS" \
   "/boot/vmlinuz-$(uname -r)" /bin/busybox
 ```
 
-## Supermicro X12 and X13
+### Supermicro X12 and X13
 
 The core suite exercises the Redfish login, viewer link validation, binary
 WebSocket handshake, fragmented video, keyboard, media slot query, ISO
 read, detach and logout against a loopback fixture. Run
 `build/core_tests supermicroRedfish acceptedCertificateDoesNotMaskHttpError`.
 
-The following firmware was tested locally using the ASPEED kit.
+CI boots each board in a separate step, even if an earlier board fails.
+The pinned launcher verifies the original ZIP and the extracted 64 MiB image.
 
 | Firmware | Raw image SHA-256 |
 | --- | --- |
 | [X12STH-F 1.06.18](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X12STH-F/BMC) | `93409d14be6131182f56a5c55fa3ecad8e19caf5da834c1215117b6a10774125` |
 | [X13SAE-F 1.04.23](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X13SAE-F/BMC) | `38ad946ff2c12cc59f3976923f2e8693c991f73ef4497d831feb77065bf44b2e` |
 
-Both boot from an unmodified 64 MiB image on `ast2600-evb` with 1 GiB RAM,
-snapshot flash, a 640×480 RGB24 video source and restricted networking.
-Forward the first NIC's HTTPS port to loopback. After boot, assert GPIO E2
-for host power good. Connect virtual hub ports 1 (composite keyboard and
-mouse) and 3 (virtual CD) to the Linux guest. Load `usbhid`, `hid_generic`,
-`usb_storage`, `sr_mod` and `isofs`. The reset and power buttons signal on
-H3 and H2 respectively. The tests observed those outputs directly. They
-did not power-cycle a physical machine.
+Both boards use an unmodified flash snapshot on `ast2600-evb` with 1 GiB RAM.
+The firmware runs with restricted networking. QATENtion accepts the factory
+certificate only for the test client on loopback. The launcher connects
+virtual hub ports 1 (composite keyboard and mouse) and 3 (virtual CD) to
+a diskless Linux guest. GPIO H2 and H3 drive power and reset. E2 reports
+whether the emulated PC is running.
+
+The first login takes place with Linux already running. In this emulation,
+opening the first viewer in standby can drop the WebSocket on power-up.
+The test checks the green Linux console, sends Space and waits for the
+blue console through iKVM. It checks input events over the guest serial
+port, verifies a random 256 KiB payload from the virtual CD by SHA-256,
+and waits for removal. It also checks reset in the same VM, ACPI shutdown,
+forced power-off, subsequent boots and Redfish logout.
+
+Use the same kit, kernel and static BusyBox as X10, plus Python 3.11 or
+newer. The shared AST2600 I/O client is built from the kit against this
+checkout. Each invocation downloads its package unless you append a local
+ZIP path as the last argument. X12 needs the complete X12STH-F system
+bundle, including its nested BMC ZIP. X13 uses the standalone BMC ZIP.
+
+```bash
+RELEASE=$(uname -r)
+KERNEL="/boot/vmlinuz-$RELEASE"
+cmake -S "$KIT/qatention/usb-key" -B build-smci -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
+cmake --build build-smci --target asus-client
+for board in X12 X13; do
+  bash scripts/test_supermicro.sh "$board" "$KIT" build-smci \
+    "$KERNEL" /bin/busybox "$RELEASE"
+done
+```
