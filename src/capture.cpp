@@ -243,12 +243,13 @@ int main(int argc, char** argv)
         };
         auto attach = [&]
         {
-            if (endpoint.host.isEmpty() && !session.atenControls()) {
+            if (endpoint.host.isEmpty() && session.webMedia()) {
                 if (parser.isSet("vmedia-host") ||
                     parser.isSet("vmedia-port") || parser.isSet("vmedia-plain"))
                 {
-                    std::cerr << "MegaRAC virtual media uses the console HTTPS "
-                                 "endpoint\n";
+                    std::cerr
+                        << "WebSocket virtual media uses the console HTTPS "
+                           "endpoint\n";
                     finish(1);
                     return;
                 }

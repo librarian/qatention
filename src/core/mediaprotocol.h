@@ -48,6 +48,7 @@ inline QByteArray mediaControl(
     return mediaControl(quint32(type), payload);
 }
 
+QByteArray supermicroMediaAttach(const QByteArray& ticket, quint32 timestamp);
 QByteArray
 mediaAttach(const QString& user, const QString& password, quint32 timestamp);
 QByteArray

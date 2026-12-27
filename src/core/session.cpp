@@ -27,7 +27,6 @@ static void initCertificateResource()
 }
 
 namespace aten {
-static constexpr qsizetype MaxPacket = 32LL * 1024 * 1024;
 
 Session::Session(QObject* parent)
     : QObject(parent)
@@ -172,13 +171,25 @@ void Session::resetTransport()
         megaRac->deleteLater();
         megaRac = nullptr;
     }
+    if (supermicro) {
+        supermicro->disconnect(this);
+        supermicro->close();
+        supermicro->deleteLater();
+        supermicro = nullptr;
+    }
     if (webAuthenticated) {
         const auto cookies = web.cookieJar()->cookiesForUrl(baseUrl);
         const auto url = baseUrl;
         const auto csrf = megaRacCsrf;
         const bool trust = csrf.isEmpty() && allowUntrusted;
         const QPointer<Session> owner(this);
-        auto logout = [cookies, url, trust, owner, csrf]
+        auto logout = [cookies,
+                       url,
+                       trust,
+                       owner,
+                       csrf,
+                       token = redfishToken,
+                       session = redfishSession]
         {
             // Survive closing a tab long enough to finish its bounded logout
             // request.
@@ -187,16 +198,22 @@ void Session::resetTransport()
             auto* jar = new QNetworkCookieJar(manager);
             jar->setCookiesFromUrl(cookies, url);
             manager->setCookieJar(jar);
-            QNetworkRequest request(url.resolved(
-                QUrl(csrf.isEmpty() ? "/cgi/logout.cgi" : "/api/session")));
+            const auto path = !session.isEmpty() ? session
+                              : csrf.isEmpty()   ? QString("/cgi/logout.cgi")
+                                                 : QString("/api/session");
+            QNetworkRequest request(url.resolved(QUrl(path)));
             request.setTransferTimeout(3000);
-            if (!csrf.isEmpty()) {
+            if (!csrf.isEmpty() || !token.isEmpty()) {
                 request.setAttribute(
                     QNetworkRequest::RedirectPolicyAttribute,
                     QNetworkRequest::ManualRedirectPolicy);
-                request.setRawHeader("X-CSRFTOKEN", csrf);
+                if (!token.isEmpty()) {
+                    request.setRawHeader("X-Auth-Token", token);
+                } else {
+                    request.setRawHeader("X-CSRFTOKEN", csrf);
+                }
             }
-            auto* networkReply = csrf.isEmpty()
+            auto* networkReply = csrf.isEmpty() && token.isEmpty()
                                      ? manager->get(request)
                                      : manager->deleteResource(request);
             // An absolute bound also covers a peer that trickles response
@@ -260,6 +277,10 @@ void Session::resetTransport()
         webAuthenticated = false;
     }
     web.setCookieJar(new QNetworkCookieJar(&web));
+    redfishToken.clear();
+    supermicroTicket.clear();
+    supermicroMedia = {};
+    redfishSession.clear();
     megaRacCsrf.clear();
     megaRacMediaToken.clear();
     megaRacMediaRequest = {};
@@ -408,7 +429,10 @@ void Session::requestWeb(
                         .arg(int(step))
                         .arg(baseUrl.host())
                         .arg(baseUrl.port())
-                        .arg(path));
+                        .arg(
+                            step == WebStep::RedfishViewer
+                                ? QString("iKVM viewer")
+                                : path));
     QNetworkRequest request(baseUrl.resolved(QUrl(path)));
     request.setHeader(
         QNetworkRequest::UserAgentHeader,
@@ -416,7 +440,12 @@ void Session::requestWeb(
     request.setRawHeader("Referer", baseUrl.toEncoded());
     request.setAttribute(
         QNetworkRequest::RedirectPolicyAttribute,
-        QNetworkRequest::SameOriginRedirectPolicy);
+        step >= WebStep::RedfishRoot
+            ? QNetworkRequest::ManualRedirectPolicy
+            : QNetworkRequest::SameOriginRedirectPolicy);
+    if (!redfishToken.isEmpty()) {
+        request.setRawHeader("X-Auth-Token", redfishToken);
+    }
     request.setTransferTimeout(15000);
     auto ssl = request.sslConfiguration();
     ssl.setProtocol(QSsl::TlsV1_2OrLater);
@@ -429,7 +458,9 @@ void Session::requestWeb(
     if (!body.isEmpty()) {
         request.setHeader(
             QNetworkRequest::ContentTypeHeader,
-            "application/x-www-form-urlencoded");
+            step == WebStep::RedfishLogin
+                ? "application/json"
+                : "application/x-www-form-urlencoded");
     }
     auto* networkReply =
         body.isEmpty() ? web.get(request) : web.post(request, body);
@@ -528,10 +559,27 @@ void Session::requestWeb(
                     });
                 return;
             }
-            if (step == WebStep::Login && baseUrl.scheme() == "https" &&
+            const int status =
                 networkReply
-                        ->attribute(QNetworkRequest::HttpStatusCodeAttribute)
-                        .toInt() == 404)
+                    ->attribute(QNetworkRequest::HttpStatusCodeAttribute)
+                    .toInt();
+            if (step == WebStep::Login && baseUrl.scheme() == "https" &&
+                status == 400)
+            {
+                // Check the public service root before sending another login.
+                web.setCookieJar(new QNetworkCookieJar(&web));
+                requestWeb("/redfish/v1/", {}, WebStep::RedfishRoot);
+                return;
+            }
+            if (step >= WebStep::RedfishRoot && status &&
+                (status < 200 || status >= 300))
+            {
+                fail(QString("Supermicro Redfish request failed (HTTP %1)")
+                         .arg(status));
+                return;
+            }
+            if (step == WebStep::Login && baseUrl.scheme() == "https" &&
+                status == 404)
             {
                 if (!consoleTrust.isEmpty()) {
                     fail(
@@ -551,10 +599,23 @@ void Session::requestWeb(
                 return;
             }
             if (networkReply->error() != QNetworkReply::NoError) {
+                // An accepted certificate warning must not mask a later HTTP
+                // error. Qt's error text can contain the single-use viewer URL.
+                if (step == WebStep::RedfishViewer) {
+                    fail("Failed to load the Supermicro console viewer");
+                    return;
+                }
+                const auto message =
+                    status >= 400 ? QString("BMC web request failed (HTTP %1)")
+                                        .arg(status)
+                    : networkReply->error() ==
+                                QNetworkReply::SslHandshakeFailedError &&
+                            !tlsFailure.isEmpty()
+                        ? tlsFailure
+                        : "BMC web request failed: " +
+                              networkReply->errorString();
                 fail(
-                    tlsFailure.isEmpty() ? "BMC web request failed: " +
-                                               networkReply->errorString()
-                                         : tlsFailure,
+                    message,
                     networkReply->error() ==
                             QNetworkReply::ConnectionRefusedError ||
                         networkReply->error() ==
@@ -576,7 +637,9 @@ void Session::requestWeb(
                 return;
             }
             try {
-                if (step == WebStep::MegaRacConfig) {
+                if (step >= WebStep::RedfishRoot) {
+                    handleRedfish(responseBody, step, networkReply);
+                } else if (step == WebStep::MegaRacConfig) {
                     connectMegaRac(
                         QJsonDocument::fromJson(responseBody).object(),
                         networkReply->sslConfiguration());
@@ -835,7 +898,9 @@ void Session::mountMedia(Media& media, const QString& path)
     if (!mediaControls()) {
         return;
     }
-    if (megaRac) {
+    if (supermicro) {
+        media.openSupermicro(supermicroMedia, supermicroTicket, path);
+    } else if (megaRac) {
         media.mountMegaRac(megaRacMediaRequest, megaRacMediaToken, path);
     } else {
         media.mount(
@@ -848,7 +913,9 @@ void Session::mountMedia(Media& media, const QString& path)
 
 void Session::probeMedia(Media& media)
 {
-    if (atenControls()) {
+    if (supermicro && connected()) {
+        media.openSupermicro(supermicroMedia, supermicroTicket);
+    } else if (atenControls()) {
         media.probe(
             mediaEndpoint(),
             untrustedAllowed(),
@@ -1076,6 +1143,17 @@ void Session::connectKvm()
 
 void Session::send(const QByteArray& bytes)
 {
+    if (supermicro) {
+        if (supermicro->state() != QAbstractSocket::ConnectedState) {
+            return;
+        }
+        if (supermicro->bytesToWrite() > 1024LL * 1024 ||
+            supermicro->sendBinaryMessage(bytes) != bytes.size())
+        {
+            fail("Failed to send Supermicro console message");
+        }
+        return;
+    }
     if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
         return;
     }
@@ -1090,10 +1168,11 @@ void Session::send(const QByteArray& bytes)
 
 void Session::process()
 {
-    if (!socket) {
+    if (socket) {
+        buffer += socket->readAll();
+    } else if (!supermicro) {
         return;
     }
-    buffer += socket->readAll();
     if (buffer.size() > MaxPacket + 4096) {
         fail("Console receive limit exceeded");
         return;
@@ -1142,7 +1221,13 @@ void Session::process()
                         return;
                     }
                     buffer.remove(0, 24);
-                    send(credentials(launch.user, launch.password));
+                    if (supermicro) {
+                        // HTML5 uses a 24-byte ticket, 24 reserved bytes and
+                        // client type zero.
+                        send(launch.user.toLatin1() + QByteArray(25, 0));
+                    } else {
+                        send(credentials(launch.user, launch.password));
+                    }
                     launch.user.clear();
                     launch.password.clear();
                     phase = Phase::Auth;
@@ -1681,7 +1766,8 @@ QString Session::information() const
         .arg(megaRac ? baseUrl.host() : mediaLaunch.host)
         .arg(megaRac ? baseUrl.port(443) : mediaLaunch.port)
         .arg(
-            megaRac           ? "MegaRAC (WSS)"
+            supermicro        ? "Supermicro (WSS)"
+            : megaRac         ? "MegaRAC (WSS)"
             : mediaLaunch.tls ? "ATEN (TLS)"
                               : "Plain TCP")
         .arg(qMax(0, size.width()))

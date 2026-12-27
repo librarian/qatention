@@ -44,6 +44,7 @@ add_library(qatention_core STATIC
     src/core/decoder.cpp src/core/decoder.h
     src/core/protocol.cpp src/core/protocol.h
     src/core/session.cpp src/core/session.h
+    src/core/supermicro.cpp
     src/core/megarac.cpp src/core/megarac.h
     src/core/profiles.cpp src/core/profiles.h
     src/core/certificatechain.cpp src/core/certificatechain.h

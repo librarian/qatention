@@ -3,12 +3,14 @@
 #include "scsi.h"
 
 #include <QFile>
+#include <QNetworkRequest>
 #include <QObject>
 #include <QPointer>
 #include <QSslSocket>
 #include <QTimer>
 
-class QNetworkRequest;
+#include <optional>
+
 class QWebSocket;
 
 namespace aten {
@@ -23,6 +25,10 @@ public:
         bool allowUntrusted,
         const QString& path,
         const QSslCertificate& trustedCertificate = QSslCertificate());
+    void openSupermicro(
+        const QNetworkRequest& request,
+        const QByteArray& ticket,
+        const std::optional<QString>& path = std::nullopt);
     void mountMegaRac(
         const QNetworkRequest& request,
         const QByteArray& token,
@@ -81,7 +87,11 @@ private:
     bool trust = false, probeOnly = false;
     QString message = "No media mounted", isoPath;
     QPointer<QSslSocket> channel, data;
-    QPointer<QWebSocket> mediaSocket;
+    QPointer<QWebSocket> mediaSocket, webChannel;
+    QNetworkRequest webRequest;
+    QByteArray webTicket;
+    void openWebChannel();
+    void closeWebChannel();
     quint8 megaRacInstance = 0;
     QByteArray buffer;
     QTimer deadline, keepalive;

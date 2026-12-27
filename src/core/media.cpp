@@ -2,6 +2,7 @@
 
 #include <QRandomGenerator>
 #include <QWebSocket>
+#include <QWebSocketHandshakeOptions>
 
 namespace aten {
 Media::Media(QObject* parent)
@@ -37,6 +38,9 @@ Media::~Media()
     if (mediaSocket) {
         detachMegaRac();
     }
+    if (webChannel && phase == Serving) {
+        webChannel->sendBinaryMessage(mediaControl(MediaControl::Detach));
+    }
     if (data) {
         data->write(mediaControl(MediaControl::Detach));
     }
@@ -66,6 +70,9 @@ void Media::stop(const QString& reason)
         mediaSocket->deleteLater();
         mediaSocket = nullptr;
     }
+    closeWebChannel();
+    webRequest = {};
+    webTicket.clear();
     megaRacInstance = 0;
     buffer.clear();
     cd.reset();
@@ -154,8 +161,118 @@ bool Media::certificateMatches() const
                trustedCertificate.digest(QCryptographicHash::Sha256);
 }
 
+void Media::openSupermicro(
+    const QNetworkRequest& request,
+    const QByteArray& ticket,
+    const std::optional<QString>& path)
+{
+    if (probing() && path) {
+        unmount();
+    }
+    if (busy()) {
+        return;
+    }
+    try {
+        probeOnly = !path;
+        if (path) {
+            cd = std::make_unique<CdRom>(*path);
+            isoPath = *path;
+        }
+        webRequest = request;
+        webTicket = ticket;
+        phase = Health;
+        message = probeOnly ? "Checking media slots…" : "Attaching ISO…";
+        emit changed();
+        openChannel();
+    } catch (const std::exception& e) {
+        stop(QString::fromUtf8(e.what()));
+    }
+}
+
+void Media::closeWebChannel()
+{
+    if (webChannel) {
+        webChannel->disconnect(this);
+        webChannel->close();
+        webChannel->deleteLater();
+        webChannel = nullptr;
+    }
+}
+
+void Media::openWebChannel()
+{
+    closeWebChannel();
+    webChannel = new QWebSocket(
+        QString::fromUtf8(webRequest.rawHeader("Origin")),
+        QWebSocketProtocol::VersionLatest,
+        this);
+    webChannel->setMaxAllowedIncomingMessageSize(
+        MediaFrameHeader::MaxPayload + MediaFrameHeader::WireSize);
+    webChannel->setMaxAllowedIncomingFrameSize(
+        webChannel->maxAllowedIncomingMessageSize());
+    connect(
+        webChannel,
+        &QWebSocket::sslErrors,
+        this,
+        [this](const QList<QSslError>& errors)
+        {
+            // Only use the peer authenticated by the open iKVM connection.
+            if (webChannel->sslConfiguration().peerCertificate() ==
+                    webRequest.sslConfiguration().peerCertificate() &&
+                !webRequest.sslConfiguration().peerCertificate().isNull())
+            {
+                webChannel->ignoreSslErrors(errors);
+            }
+        });
+    connect(webChannel, &QWebSocket::connected, this, &Media::ready);
+    connect(
+        webChannel,
+        &QWebSocket::binaryMessageReceived,
+        this,
+        [this](const QByteArray& bytes)
+        {
+            buffer += bytes;
+            consume();
+        });
+    connect(
+        webChannel,
+        &QWebSocket::errorOccurred,
+        this,
+        [this]
+        { stop("Supermicro virtual media: " + webChannel->errorString()); });
+    connect(
+        webChannel,
+        &QWebSocket::disconnected,
+        this,
+        [this]
+        {
+            stop(
+                phase == Detach ? "Media unmounted"
+                                : "Supermicro virtual media disconnected");
+        });
+    connect(
+        webChannel,
+        &QWebSocket::bytesWritten,
+        this,
+        [this]
+        {
+            if (phase == Serving && webChannel && !webChannel->bytesToWrite()) {
+                deadline.stop();
+            }
+        });
+    QWebSocketHandshakeOptions options;
+    options.setSubprotocols({"binary"});
+    webChannel->open(webRequest, options);
+}
+
 void Media::openChannel()
 {
+    if (!webTicket.isEmpty()) {
+        buffer.clear();
+        deadline.start(15000);
+        openWebChannel();
+        return;
+    }
     if (channel && channel != data) {
         channel->disconnect(this);
         channel->abort();
@@ -247,6 +364,19 @@ void Media::openChannel()
 void Media::ready()
 {
     try {
+        if (webChannel) {
+            if (phase == DataConnect) {
+                phase = Attach;
+                send(supermicroMediaAttach(
+                    webTicket,
+                    QRandomGenerator::global()->generate()));
+            } else {
+                send(mediaControl(
+                    phase == Initialize ? MediaControl::Initialize
+                                        : MediaControl::HealthRequest));
+            }
+            return;
+        }
         if (!trustedCertificate.isNull() &&
             (!channel->isEncrypted() || !certificateMatches()))
         {
@@ -272,28 +402,34 @@ void Media::ready()
 
 void Media::send(const QByteArray& bytes)
 {
-    if (!channel) {
+    if (!channel && !webChannel) {
         return;
     }
-    if (channel->bytesToWrite() > 32LL * 1024 * 1024 ||
-        channel->write(bytes) != bytes.size())
+    auto queued = [this]
+    {
+        return webChannel ? webChannel->bytesToWrite()
+                          : channel->bytesToWrite();
+    };
+    if (queued() > 32LL * 1024 * 1024 ||
+        (webChannel ? webChannel->sendBinaryMessage(bytes)
+                    : channel->write(bytes)) != bytes.size())
     {
         stop("Virtual media write failed");
         return;
     }
     // Idle reads are legal; a stuck writer is not.
-    if (phase == Serving && channel->bytesToWrite() > 0 && !deadline.isActive())
-    {
+    if (phase == Serving && queued() > 0 && !deadline.isActive()) {
         deadline.start(30000);
     }
 }
 
 void Media::consume()
 {
-    if (!channel) {
+    if (channel) {
+        buffer += channel->readAll();
+    } else if (!webChannel) {
         return;
     }
-    buffer += channel->readAll();
     if (buffer.size() > 1024LL * 1024 + 8) {
         stop("Virtual media receive limit exceeded");
         return;
@@ -375,23 +511,25 @@ void Media::consume()
                 send(mediaControl(
                     MediaControl::ConfigureDevice,
                     mediaDeviceConfiguration()));
-                if (!channel) {
+                if (!channel && !webChannel) {
                     return;
                 }
                 phase = Serving;
                 deadline.stop();
-                connect(
-                    channel,
-                    &QSslSocket::bytesWritten,
-                    this,
-                    [this]
-                    {
-                        if (phase == Serving && channel &&
-                            !channel->bytesToWrite())
+                if (channel) {
+                    connect(
+                        channel,
+                        &QSslSocket::bytesWritten,
+                        this,
+                        [this]
                         {
-                            deadline.stop();
-                        }
-                    });
+                            if (phase == Serving && channel &&
+                                !channel->bytesToWrite())
+                            {
+                                deadline.stop();
+                            }
+                        });
+                }
                 keepalive.start();
                 message = "Mounted: " + isoPath;
                 emit diagnostic(message);
@@ -416,7 +554,7 @@ void Media::consume()
                     command.status(quint32(result.data.size()), result.status),
                     true));
             }
-            if (!channel) {
+            if (!channel && !webChannel) {
                 return;
             }
         }

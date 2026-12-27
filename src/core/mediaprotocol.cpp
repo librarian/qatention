@@ -77,8 +77,10 @@ QByteArray mediaControl(quint32 type, const QByteArray& payload)
     return packet + payload;
 }
 
-QByteArray
-mediaAttach(const QString& user, const QString& password, quint32 timestamp)
+static QByteArray attachmentRecord(
+    const QString& user,
+    const QString& password,
+    quint32 timestamp)
 {
     for (const auto& token: {user, password}) {
         if (token.isEmpty() || token.size() > 15) {
@@ -90,18 +92,15 @@ mediaAttach(const QString& user, const QString& password, quint32 timestamp)
             }
         }
     }
-    // Vendor attachment record (246 bytes). Reserved fields stay zero.
+    // Common attachment fields and descriptors. Reserved fields stay zero.
     // Credentials occupy 16-byte NUL-padded fields; the timestamp is LE32.
-    // Bytes 52..225 are the existing USB descriptor block. The final 20 bytes
-    // authenticate bytes 0..225 with HMAC-SHA1 using user+password as the key.
-    QByteArray packet(246, 0);
-    packet[1] = char(0x80);
+
+    QByteArray packet(226, 0);
     packet[3] = 1;
     packet[4] = 0x2c;
     packet.replace(8, user.size(), user.toLatin1());
     packet.replace(24, password.size(), password.toLatin1());
     putLittle32(packet, 44, timestamp);
-    packet[48] = char(0x85);
     packet[49] = 3;
     // Opaque vendor USB descriptor sequence retained byte-for-byte from the
     // existing implementation. It includes device/configuration/endpoints and
@@ -114,9 +113,28 @@ mediaAttach(const QString& user, const QString& password, quint32 timestamp)
         "4400370046003800460037001a1a0353004e00300030003000500051004900"
         "300030003900200001000a0a060002000000400100");
     packet.replace(52, descriptor.size(), descriptor);
-    packet.replace(
-        226,
-        20,
+    return packet;
+}
+
+QByteArray supermicroMediaAttach(const QByteArray& ticket, quint32 timestamp)
+{
+    if (ticket.size() != 24) {
+        throw Error("Invalid Supermicro media ticket");
+    }
+    const auto text = QString::fromLatin1(ticket);
+    auto packet = attachmentRecord(text.left(15), text.mid(15), timestamp);
+    packet[48] = char(0xc5);   // HTML5 session, CD-ROM in the second slot.
+    return packet;
+}
+
+QByteArray
+mediaAttach(const QString& user, const QString& password, quint32 timestamp)
+{
+    auto packet = attachmentRecord(user, password, timestamp);
+    packet[1] = char(0x80);
+    packet[48] = char(0x85);
+    // The native TCP client authenticates the descriptor record.
+    packet.append(
         QMessageAuthenticationCode::hash(
             packet.first(226),
             (user + password).toLatin1(),

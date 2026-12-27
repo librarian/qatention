@@ -35,6 +35,22 @@ Existing installations keep their saved preference. If high-resolution video
 is slow or corrupted, select Server default and reconnect, or try 4:2:2 at
 quality 6. The controller may retain its last setting across connections.
 
+## Supermicro X12 and X13 consoles
+
+Use automatic connection with the BMC's HTTPS address, web credentials and
+HTML5 iKVM enabled. If legacy login returns HTTP 400, QATENtion checks
+the public Redfish service root for Supermicro session support. It then
+requests a viewer ticket and connects over a secure WebSocket on the same
+host and port. Closing the console deletes the Redfish session.
+
+This path supports video, USB keyboard and mouse, power controls, storage
+slot queries and read-only ISO redirection. It needs no Java viewer or
+ATEN client certificate. Profiles pinned to a different console endpoint
+require review before switching. Interactive two-factor login is unsupported.
+
+Tested under QEMU with X12STH-F 1.06.18 and X13SAE-F 1.04.23. See
+[firmware tests](docs/HARDWARE_TESTS.md#supermicro-x12-and-x13).
+
 ## ASUS MegaRAC consoles
 
 With automatic connection enabled, QATENtion tries the AMI MegaRAC HTTPS login
@@ -90,7 +106,7 @@ OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspa
 See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
 the offscreen checker against a real ATEN or MegaRAC controller, or boot
 a disposable guest with a simulated IPMI BMC and verify its screen changes.
-Linux CI also runs [Supermicro X10 firmware in QEMU](docs/HARDWARE_TESTS.md#supermicro-x10-firmware-in-qemu)
+Linux CI also runs [Supermicro X10 and ASUS W880 firmware in QEMU](docs/HARDWARE_TESTS.md#supermicro-x10-and-asus-w880-firmware-in-qemu)
 to test iKVM video, USB input, virtual media and host power control.
 
 ### Managed native dependencies

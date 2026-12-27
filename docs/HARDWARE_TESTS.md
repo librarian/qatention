@@ -22,6 +22,7 @@ bw get item "$BMC_ITEM_ID" | jq -ce '.login | {username,password}' |
     --expect-protocol aten --expect-size 1920x1080 --probe-media
 ```
 
+Use `--expect-protocol supermicro` for Supermicro Redfish/HTML5 iKVM.
 Use `--expect-protocol megarac` for MegaRAC and omit `--probe-media`.
 Leave out `--expect-size` when the host may legitimately change display modes.
 Use `--web-port` for nonstandard HTTPS ports. Each live wait defaults to 30
@@ -156,3 +157,26 @@ cmake --build build-asus --target qatention-hardware-check asus-client
 bash scripts/test_asus.sh "$KIT" build-asus "$ASUS" \
   "/boot/vmlinuz-$(uname -r)" /bin/busybox
 ```
+
+## Supermicro X12 and X13
+
+The core suite exercises the Redfish login, viewer link validation, binary
+WebSocket handshake, fragmented video, keyboard, media slot query, ISO
+read, detach and logout against a loopback fixture. Run
+`build/core_tests supermicroRedfish acceptedCertificateDoesNotMaskHttpError`.
+
+The following firmware was tested locally using the ASPEED kit.
+
+| Firmware | Raw image SHA-256 |
+| --- | --- |
+| [X12STH-F 1.06.18](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X12STH-F/BMC) | `93409d14be6131182f56a5c55fa3ecad8e19caf5da834c1215117b6a10774125` |
+| [X13SAE-F 1.04.23](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X13SAE-F/BMC) | `38ad946ff2c12cc59f3976923f2e8693c991f73ef4497d831feb77065bf44b2e` |
+
+Both boot from an unmodified 64 MiB image on `ast2600-evb` with 1 GiB RAM,
+snapshot flash, a 640×480 RGB24 video source and restricted networking.
+Forward the first NIC's HTTPS port to loopback. After boot, assert GPIO E2
+for host power good. Connect virtual hub ports 1 (composite keyboard and
+mouse) and 3 (virtual CD) to the Linux guest. Load `usbhid`, `hid_generic`,
+`usb_storage`, `sr_mod` and `isofs`. The reset and power buttons signal on
+H3 and H2 respectively. The tests observed those outputs directly. They
+did not power-cycle a physical machine.

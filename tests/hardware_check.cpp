@@ -106,7 +106,7 @@ int main(int argc, char** argv)
           "Trusted ATEN console certificate SHA-256 (hex)",
           "digest"},
          {"console-port", "Port bound to the ATEN pin", "port", "5900"},
-         {"expect-protocol", "Require aten or megarac", "protocol"},
+         {"expect-protocol", "Require aten, supermicro or megarac", "protocol"},
          {"expect-size", "Require the given resolution", "WIDTHxHEIGHT"},
          {"probe-media", "Query ATEN storage slots without attaching media"},
          {"timeout", "Seconds per live check (1-120)", "seconds", "30"},
@@ -134,7 +134,7 @@ int main(int argc, char** argv)
         port < 1 || port > 65535 || consolePort < 1 || consolePort > 65535 ||
         seconds < 1 || seconds > 120 ||
         (parser.isSet("expect-protocol") && protocol != "aten" &&
-         protocol != "megarac") ||
+         protocol != "supermicro" && protocol != "megarac") ||
         (parser.isSet("expect-size") &&
          !QRegularExpression("^[1-9][0-9]{0,3}x[1-9][0-9]{0,3}$")
               .match(size)
@@ -142,6 +142,7 @@ int main(int argc, char** argv)
         (parser.isSet("console-sha256") &&
          !QRegularExpression("^[a-f0-9]{64}$").match(pin).hasMatch()) ||
         (parser.isSet("console-port") && pin.isEmpty()) ||
+        (protocol == "supermicro" && !pin.isEmpty()) ||
         (protocol == "megarac" &&
          (!pin.isEmpty() || parser.isSet("probe-media"))))
     {
@@ -233,7 +234,9 @@ int main(int argc, char** argv)
     checks.check(!first.isNull(), "first-frame");
     if (session.connected() && frames) {
         const bool aten = session.atenControls();
-        const QString actual = aten ? "aten" : "megarac";
+        const QString actual = !aten                ? "megarac"
+                               : session.webMedia() ? "supermicro"
+                                                    : "aten";
         checks.report["protocol"] = actual;
         checks.check(protocol.isEmpty() || protocol == actual, "protocol");
         checks.check(!aten || session.mediaEndpoint().tls, "console-tls");

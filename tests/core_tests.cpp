@@ -108,6 +108,12 @@ public:
     QList<QByteArray> loggedOutCookies;
     QWebSocketServer* console = nullptr;
     bool reject = false;
+    int loginError = 0;
+    QByteArray vendor = "Supermicro";
+    QByteArray viewer = "/redfish/fixture.IKVM";
+    QByteArray ticket = "abcdefghijklmnopqrstuv==";
+    int redfishLogins = 0;
+    bool validToken = false;
     quint16 consolePort = 0;
     QSslKey key;
     QSslCertificate cert;
@@ -134,7 +140,10 @@ public:
                     if (socket->bytesAvailable() < 8) {
                         return;
                     }
-                    if (socket->peek(8) == "GET /kvm") {
+                    if (socket->peek(8) == "GET /kvm" ||
+                        socket->peek(8) == "GET /vm " ||
+                        socket->peek(8) == "GET / HT")
+                    {
                         socket->disconnect(this);
                         console->handleConnection(socket);
                         return;
@@ -151,7 +160,8 @@ public:
                 }
                 if (data->startsWith("POST") &&
                     !data->contains("pwd=password") &&
-                    !data->contains("password=password"))
+                    !data->contains("password=password") &&
+                    !data->contains("\"Password\":\"password\""))
                 {
                     return;
                 }
@@ -164,14 +174,50 @@ public:
                         }
                     }
                 }
-                if (console && data->startsWith("POST /cgi/login.cgi")) {
+                if ((console || loginError) &&
+                    data->startsWith("POST /cgi/login.cgi"))
+                {
                     socket->write(
-                        "HTTP/1.1 404 Not Found\r\nContent-Length: "
+                        "HTTP/1.1 " +
+                        QByteArray::number(loginError ? loginError : 404) +
+                        " Error\r\nContent-Length: "
                         "0\r\nConnection: close\r\n\r\n");
                     socket->disconnectFromHost();
                     return;
                 }
-                if (data->startsWith("POST /api/session")) {
+                if (data->startsWith("GET /redfish/v1/ ")) {
+                    body =
+                        R"({"Vendor":")" + vendor +
+                        R"(","Links":{"Sessions":{"@odata.id":"/redfish/v1/SessionService/Sessions"}}})";
+                } else if (
+                    data->startsWith(
+                        "POST /redfish/v1/SessionService/Sessions "))
+                {
+                    ++redfishLogins;
+                    headers =
+                        "X-Auth-Token: redfish-test-token\r\nSet-Cookie: "
+                        "SID=test; Path=/; Secure\r\n";
+                    body = R"({"Id":"5"})";
+                } else if (
+                    data->startsWith(
+                        "GET /redfish/v1/Managers/1/Oem/Supermicro/IKVM "))
+                {
+                    validToken = data->toLower().contains(
+                        "x-auth-token: redfish-test-token");
+                    body = R"({"Current interface":"HTML 5","URI":")" + viewer +
+                           R"("})";
+                } else if (data->startsWith("GET /redfish/fixture.IKVM ")) {
+                    body = R"(<input type="hidden" id="entry_value" value=")" +
+                           ticket + R"(">)";
+                } else if (
+                    data->startsWith(
+                        "DELETE /redfish/v1/SessionService/Sessions/5 ") &&
+                    data->toLower().contains(
+                        "x-auth-token: redfish-test-token"))
+                {
+                    ++logouts;
+                    body = R"({"Message":"Session deleted"})";
+                } else if (data->startsWith("POST /api/session")) {
                     headers = "Set-Cookie: QSESSIONID=test; Path=/; Secure\r\n";
                     body = R"({"CSRFToken":"fixture"})";
                 } else if (
@@ -1501,6 +1547,173 @@ private slots:
         QTRY_VERIFY(!s.busy());
         QVERIFY(s.status().contains("too large"));
         QVERIFY(s.users().isEmpty());
+    }
+
+    void supermicroRedfish()
+    {
+        Session session;
+        WebBmc bmc;
+        QFile pfx(":/resources/client.pfx");
+        QVERIFY(pfx.open(QIODevice::ReadOnly));
+        QVERIFY(QSslCertificate::importPkcs12(&pfx, &bmc.key, &bmc.cert));
+        QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
+        console.setSupportedSubprotocols({"binary"});
+        bmc.console = &console;
+        bmc.loginError = 400;
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        const QVariantMap options{
+            {"host", "127.0.0.1"},
+            {"webPort", bmc.serverPort()},
+            {"user", "admin"},
+            {"password", "password"},
+            {"allowUntrusted", true},
+            {"autoReconnect", false}};
+        QSignalSpy diagnostics(&session, &Session::diagnostic);
+        session.open(options);
+        QTRY_VERIFY(console.hasPendingConnections() || !session.busy());
+        QVERIFY2(console.hasPendingConnections(), qPrintable(session.status()));
+        QVERIFY(bmc.validToken);
+        std::unique_ptr<QWebSocket> peer(console.nextPendingConnection());
+        QCOMPARE(peer->subprotocol(), "binary");
+        QSignalSpy packets(peer.get(), &QWebSocket::binaryMessageReceived);
+        peer->sendBinaryMessage("RFB 003.");
+        peer->sendBinaryMessage(
+            "008\n" + QByteArray::fromHex("0110") + QByteArray(24, 0));
+        QTRY_COMPARE(packets.size(), 3);
+        QCOMPARE(packets[2][0].toByteArray(), bmc.ticket + QByteArray(25, 0));
+        QByteArray init(36, 0);
+        put16(init, 0, 2);
+        put16(init, 2, 2);
+        peer->sendBinaryMessage(QByteArray(4, 0) + init);
+        QTRY_VERIFY(session.connected());
+        QVERIFY(session.information().contains("Supermicro (WSS)"));
+        QVERIFY(session.mediaControls());
+        QSignalSpy frames(&session, &Session::frameReady);
+        const auto update = frameMessage(hermon(2, 2, 0x1f), 2, 2);
+        peer->sendBinaryMessage(update.first(15));
+        peer->sendBinaryMessage(update.mid(15));
+        QTRY_COMPARE(frames.size(), 1);
+        session.key(4, true);
+        session.key(4, false);
+        QTRY_VERIFY(packets.last()[0].toByteArray() == keyEvent(4, false));
+        QTemporaryDir dir;
+        QFile iso(dir.filePath("test.iso"));
+        QVERIFY(iso.open(QIODevice::WriteOnly));
+        iso.write(QByteArray(2048, 'Z'));
+        iso.close();
+        QList<QByteArray> storage;
+        QWebSocket* data = nullptr;
+        QObject fixture;
+        // The client may send its first packet before the event loop returns.
+        connect(
+            &console,
+            &QWebSocketServer::newConnection,
+            &fixture,
+            [&]
+            {
+                data = console.nextPendingConnection();
+                data->setParent(&fixture);
+                QCOMPARE(data->requestUrl().path(), "/vm");
+                connect(
+                    data,
+                    &QWebSocket::binaryMessageReceived,
+                    &fixture,
+                    [&](const QByteArray& packet) { storage.append(packet); });
+            });
+        Media media;
+        session.probeMedia(media);
+        QTRY_COMPARE(storage.size(), 1);
+        QCOMPARE(storage.takeFirst(), mediaControl(8));
+        data->sendBinaryMessage(
+            mediaControl(9, QByteArray::fromHex("03ffffff")));
+        QTRY_VERIFY(!media.busy());
+        QVERIFY(media.status().contains("Slot 2: empty"));
+        session.mountMedia(media, iso.fileName());
+        QTRY_VERIFY(!storage.isEmpty() || !media.busy());
+        QVERIFY2(!storage.isEmpty(), qPrintable(media.status()));
+        QCOMPARE(storage.takeFirst(), mediaControl(8));
+        data->sendBinaryMessage(
+            mediaControl(9, QByteArray::fromHex("03ffffff")));
+        QTRY_COMPARE(storage.size(), 1);
+        QCOMPARE(storage.takeFirst(), mediaControl(10));
+        data->sendBinaryMessage(mediaControl(11));
+        QTRY_COMPARE(storage.size(), 1);
+        const auto attach = storage.first();
+        QCOMPARE(attach.size(), 226);
+        QCOMPARE(attach.mid(8, 15) + attach.mid(24, 9), bmc.ticket);
+        QCOMPARE(quint8(attach[48]), 0xc5);
+        data->sendBinaryMessage(mediaControl(2, QByteArray(1, 0)));
+        QTRY_COMPARE(storage.size(), 2);
+        QCOMPARE(storage.last(), mediaControl(7, mediaDeviceConfiguration()));
+        QByteArray command(39, 0);
+        command[0] = 0x11;
+        command[2] = 2;
+        qToLittleEndian<quint32>(31, command.data() + 4);
+        command.replace(8, 4, "USBC");
+        qToLittleEndian<quint32>(0x1234, command.data() + 12);
+        qToLittleEndian<quint32>(2048, command.data() + 16);
+        command[20] = char(0x80);
+        command[22] = 10;
+        command[23] = 0x28;
+        command[31] = 1;
+        data->sendBinaryMessage(command.first(8));
+        data->sendBinaryMessage(command.mid(8));
+        QTRY_COMPARE(storage.size(), 4);
+        QCOMPARE(storage[2].mid(8), QByteArray(2048, 'Z'));
+        QCOMPARE(storage[3].mid(8, 4), "USBS");
+        media.unmount();
+        QTRY_COMPARE(storage.size(), 5);
+        QCOMPARE(storage.last(), mediaControl(5));
+        data->sendBinaryMessage(mediaControl(6));
+        QTRY_VERIFY(!media.busy());
+        session.close();
+        Session::waitForShutdown({&session});
+        QCOMPARE(bmc.logouts, 1);
+        for (const auto& event: diagnostics) {
+            const auto text = event.first().toByteArray();
+            QVERIFY(!text.contains(bmc.ticket));
+            QVERIFY(!text.contains(bmc.viewer));
+            QVERIFY(!text.contains("redfish-test-token"));
+        }
+
+        bmc.vendor = "Other";
+        session.open(options);
+        QTRY_VERIFY(!session.busy());
+        QCOMPARE(bmc.redfishLogins, 1);
+        bmc.vendor = "Supermicro";
+        bmc.viewer = "https://example.invalid/redfish/fixture.IKVM";
+        session.open(options);
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(session.status().contains("local HTML5"));
+        QTRY_COMPARE(bmc.logouts, 2);
+        bmc.viewer = "/redfish/fixture.IKVM";
+        bmc.ticket = "short";
+        session.open(options);
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(session.status().contains("console ticket"));
+        QTRY_COMPARE(bmc.logouts, 3);
+    }
+
+    void acceptedCertificateDoesNotMaskHttpError()
+    {
+        Session session;
+        WebBmc bmc;
+        QFile pfx(":/resources/client.pfx");
+        QVERIFY(pfx.open(QIODevice::ReadOnly));
+        QVERIFY(QSslCertificate::importPkcs12(&pfx, &bmc.key, &bmc.cert));
+        bmc.loginError = 403;
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        session.open(
+            {{"host", "127.0.0.1"},
+             {"webPort", bmc.serverPort()},
+             {"user", "admin"},
+             {"password", "password"},
+             {"allowUntrusted", true},
+             {"autoReconnect", false}});
+        QTRY_VERIFY(!session.busy());
+        QVERIFY2(
+            session.status().contains("HTTP 403"),
+            qPrintable(session.status()));
     }
 
     void reconnectFreshTokensAndCancel()

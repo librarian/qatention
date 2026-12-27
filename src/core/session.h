@@ -16,6 +16,8 @@
 #include <functional>
 #include <optional>
 
+class QWebSocket;
+
 namespace aten {
 class MegaRac;
 class Media;
@@ -65,6 +67,12 @@ public:
 
     bool powerControls() const;
     bool mediaControls() const;
+
+    bool webMedia() const
+    {
+        return megaRac || supermicro;
+    }
+
     void mountMedia(Media& media, const QString& path);
     void probeMedia(Media& media);
 
@@ -130,6 +138,7 @@ signals:
     void clearFrame();
 
 private:
+    static constexpr qsizetype MaxPacket = 32LL * 1024 * 1024;
     VideoTrace videoTrace;
     enum class Phase
     {
@@ -150,6 +159,10 @@ private:
     Phase phase = Phase::Idle;
     QString statusText = "Disconnected", tlsFailure;
     QPointer<QSslSocket> socket;
+    QWebSocket* supermicro = nullptr;
+    QByteArray redfishToken, supermicroTicket;
+    QNetworkRequest supermicroMedia;
+    QString redfishSession;
     QPointer<QNetworkReply> reply;
     QPointer<QObject> issuerFetch;
     MegaRac* megaRac = nullptr;
@@ -203,7 +216,11 @@ private:
         ConfigureJava,
         Launch,
         MegaRacLogin,
-        MegaRacConfig
+        MegaRacConfig,
+        RedfishRoot,
+        RedfishLogin,
+        RedfishKvm,
+        RedfishViewer
     };
     void requestWeb(
         const QString& path,
@@ -212,6 +229,11 @@ private:
         const QByteArray& csrf = {},
         bool chainRetried = false);
     void handleWeb(const QByteArray& body, WebStep step);
+    void handleRedfish(
+        const QByteArray& body,
+        WebStep step,
+        QNetworkReply* response);
+    void connectSupermicro(const QSslConfiguration& ssl);
     void connectMegaRac(
         const QJsonObject& config,
         const QSslConfiguration& ssl);
