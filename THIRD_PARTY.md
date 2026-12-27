@@ -87,3 +87,19 @@ is not included in application ZIPs. rcodesign 0.29.0 creates ad-hoc signatures
 on Linux; it is also a build tool and is not included in application ZIPs.
 
 Android preview APKs also bundle OpenSSL 3.5.9 under Apache-2.0; the build script retains its LICENSE.txt as OpenSSL.txt in the library output. Qt Quick/Controls use the same Qt licensing terms described above.
+
+## Community contributions
+
+[@darkfritz2](https://github.com/darkfritz2) contributed Supermicro compatibility
+patches and regression tests.
+
+- [6e88bc0](https://github.com/librarian/qatention/commit/6e88bc07aef47384461c0b00d826d80e5ad15c18)
+  uses the X10DRT-PS JNLP layout and numeric-host test case documented in
+  [#14](https://github.com/librarian/qatention/issues/14). The parser was
+  rewritten to prefer the standard layout. The same commit adapts the F11
+  forwarding patch and tests from [#15](https://github.com/librarian/qatention/issues/15)
+  and the display defaults and initial frame request changes from
+  [#16](https://github.com/librarian/qatention/issues/16).
+- [b3b5659](https://github.com/librarian/qatention/commit/b3b56599cc964d486f53c7e7109a31e6290f2a4b)
+  adapts the legacy iKVM client certificate fallback, virtual media identity
+  selection and TLS test fixture from [#17](https://github.com/librarian/qatention/issues/17).
