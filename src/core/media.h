@@ -97,5 +97,4 @@ private:
     void detachMegaRac();
 };
 
-void configureClientTls(QSslSocket* socket);
 }   // namespace aten

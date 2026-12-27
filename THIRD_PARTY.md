@@ -40,6 +40,10 @@ A client.pfx beside the executable overrides this identity.
 vendor identity, extracted from that PFX for TLS backends without a PKCS#12
 importer (including Qt SecureTransport). Custom PFX overrides still require a
 backend with PKCS#12 import support.
+`resources/client-2016-cert.pem` and `resources/client-2016-key.pem` are the previous
+public vendor identity (valid 2016-05-19 to 2026-05-17), as embedded by ATENtion
+before 1.1.1. It can be selected explicitly or used for one automatic retry
+when a BMC rejects the current identity as an unknown CA.
 
 Qt is dynamically linked. This port uses Qt Core, Gui, Network, Concurrent, WebSockets and Widgets, plus Qt Test for tests. Qt and its bundled dependencies retain
 their own licenses; see https://doc.qt.io/qt-6.8/licensing.html . Development

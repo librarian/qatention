@@ -14,6 +14,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 namespace aten {
 class MegaRac;
@@ -176,6 +177,8 @@ private:
     bool allowUntrusted = false, switchJava = false, controlling = true,
          pending = false, forceFull = false;
     bool closing = false, webAuthenticated = false;
+    QVariantMap clientOptions;
+    std::optional<QSsl::AlertType> peerAlert;
     quint64 generation = 0;
     QSet<quint32> held;
     QPoint lastPointer;
@@ -188,6 +191,7 @@ private:
     void resetTransport();
     void startAttempt(const QVariantMap& options);
     void connectKvm();
+    void retryWithLegacyIdentity();
     void process();
     bool consumeMessage();
     void send(const QByteArray& bytes);

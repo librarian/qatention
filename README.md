@@ -170,7 +170,31 @@ ATENtion. Clear it to require validation for HTTPS, console and virtual media.
 Existing profiles retain their explicit choice. These endpoints may serve
 different certificates: a valid web certificate does not imply the KVM certificate
 is valid. The bundled vendor client identity authenticates the client, not the
-server. Put an unencrypted client.pfx beside the executable to override it.
+server.
+
+Choose **Client certificate** in a desktop connection profile. The ATEN console
+and virtual media share the selected identity. This setting does not affect
+HTTPS login, MegaRAC or server certificate verification.
+
+- **Automatic** uses an unencrypted `client.pfx` beside the executable if present.
+  Otherwise it offers the current Supermicro identity and retries once with the
+  legacy identity only on a peer `unknown_ca` alert. If the TLS backend does not
+  report that alert, choose the legacy identity explicitly.
+- **Supermicro 2026–2041** or **Supermicro 2016–2026** forces one identity.
+- **Custom file** accepts PFX/P12 on backends with PKCS#12 import support, or PEM
+  with the client certificate first and a combined or separate private key.
+  Enter the passphrase if needed and use **Inspect certificate** to review its
+  subject, issuer and validity. Profiles store file paths only for this identity.
+  Re-enter the passphrase after reopening the profile. Explicit choices and
+  adjacent PFX files never fall back to another certificate.
+
+The legacy identity expired on 2026-05-17. If the BMC rejects it as expired,
+update the firmware. Temporary workarounds include disabling BMC time sync and
+setting the BMC clock within the validity period (for example, 2025, which
+makes event timestamps inaccurate), or disabling KVM SSL on an isolated
+management network (console traffic will be unencrypted). Restore normal time
+and TLS settings after updating. A separately expired server certificate can
+still prevent strict verification.
 
 With verification enabled, HTTPS login can recover a missing intermediate chain
 using the certificate's AIA `caIssuers` URLs (HTTP or HTTPS). Downloads use a separate

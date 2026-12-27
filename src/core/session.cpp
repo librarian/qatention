@@ -134,6 +134,7 @@ void Session::close()
 {
     retry.stop();
     reconnectOptions.clear();
+    clientOptions.clear();
     established = false;
     retryCount = 0;
     resetTransport();
@@ -321,6 +322,14 @@ void Session::open(const QVariantMap& options)
 void Session::startAttempt(const QVariantMap& options)
 {
     try {
+        clientOptions.clear();
+        for (const auto* key:
+             {"clientMode", "clientFile", "clientKeyFile", "clientIdentity"})
+        {
+            if (options.contains(key)) {
+                clientOptions.insert(key, options.value(key));
+            }
+        }
         consoleTrust = options.value("consoleTrust").toMap();
         allowUntrusted = options.value("allowUntrusted", true).toBool();
         switchJava = options.value("switchJava").toBool();
@@ -859,8 +868,33 @@ QSslCertificate Session::mediaTrustedCertificate() const
     return socket->peerCertificate();
 }
 
+void Session::retryWithLegacyIdentity()
+{
+    emit diagnostic(
+        "BMC does not trust the current client certificate; trying the 2016 "
+        "one");
+    socket->disconnect(this);
+    socket->abort();
+    socket->deleteLater();
+    socket = nullptr;
+    // The BMC refused the handshake, so the one-time token is still unused.
+    try {
+        launch.identity = loadClientIdentity({{"clientMode", "legacy"}});
+        connectKvm();
+    } catch (const std::exception& e) {
+        fail(QString::fromUtf8(e.what()));
+    }
+}
+
 void Session::connectKvm()
 {
+    if (launch.tls && launch.identity.certificate.isNull()) {
+        launch.identity =
+            clientOptions.value("clientIdentity").value<ClientIdentity>();
+        if (launch.identity.certificate.isNull()) {
+            launch.identity = loadClientIdentity(clientOptions);
+        }
+    }
     mediaLaunch = launch;
     tlsFailure.clear();
     emit diagnostic(QString("Console endpoint %1:%2, TLS=%3")
@@ -872,6 +906,18 @@ void Session::connectKvm()
     decoder = std::make_unique<Decoder>();
     socket = new QSslSocket(this);
     socket->setReadBufferSize(MaxPacket + 4096);
+    // Record the peer alert here and handle the failure in errorOccurred.
+    peerAlert.reset();
+    connect(
+        socket,
+        &QSslSocket::alertReceived,
+        this,
+        [this](QSsl::AlertLevel level, QSsl::AlertType type, const QString&)
+        {
+            if (level == QSsl::AlertLevel::Fatal) {
+                peerAlert = type;
+            }
+        });
     connect(socket, &QSslSocket::readyRead, this, &Session::process);
     connect(
         socket,
@@ -892,13 +938,45 @@ void Session::connectKvm()
             if (!socket) {
                 return;
             }
+            const auto text = socket->errorString();
+            if (error == QAbstractSocket::SslHandshakeFailedError &&
+                tlsFailure.isEmpty())
+            {
+                auto received =
+                    [&](QSsl::AlertType type, const QString& fallback)
+                {
+                    return peerAlert
+                               ? *peerAlert == type
+                               : text.contains(fallback, Qt::CaseInsensitive);
+                };
+                if (launch.identity.allowLegacyRetry &&
+                    received(QSsl::AlertType::UnknownCa, "alert unknown ca"))
+                {
+                    retryWithLegacyIdentity();
+                    return;
+                }
+                if (launch.identity.legacy &&
+                    received(
+                        QSsl::AlertType::CertificateExpired,
+                        "alert certificate expired"))
+                {
+                    tlsFailure =
+                        "The BMC rejected the legacy client certificate, which "
+                        "expired on 2026-05-17. "
+                        "Update the BMC firmware. Temporary alternatives: "
+                        "disable time sync and set "
+                        "the BMC clock within the certificate validity period "
+                        "(incorrect timestamps), "
+                        "or disable KVM SSL on a trusted network (unencrypted "
+                        "traffic).";
+                }
+            }
             const auto candidate = consoleCandidate;
             const auto host = launch.host;
             const auto port = launch.port;
             fail(
-                tlsFailure.isEmpty()
-                    ? "Console connection failed: " + socket->errorString()
-                    : tlsFailure,
+                tlsFailure.isEmpty() ? "Console connection failed: " + text
+                                     : tlsFailure,
                 error != QAbstractSocket::SslHandshakeFailedError);
             if (error == QAbstractSocket::SslHandshakeFailedError &&
                 !candidate.isNull())
@@ -947,7 +1025,7 @@ void Session::connectKvm()
         if (!QSslSocket::supportsSsl()) {
             throw Error("No TLS backend available");
         }
-        configureClientTls(socket);
+        configureClientTls(socket, launch.identity);
         connect(
             socket,
             &QSslSocket::sslErrors,

@@ -1,11 +1,17 @@
 #include "mockconsole.h"
+#include "ui/clientselector.h"
 #include "ui/mainwindow.h"
 
+#include <QComboBox>
 #include <QDialog>
 #include <QFile>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -15,6 +21,88 @@ class UiTests: public QObject
 {
     Q_OBJECT
 private slots:
+
+    void profileClientSelector()
+    {
+        aten::Session session;
+        ClientSelector selector(nullptr);
+        auto* mode = selector.findChild<QComboBox*>("clientMode");
+        auto* details = selector.findChild<QLabel*>("clientDetails");
+        auto* password = selector.findChild<QLineEdit*>("clientPassphrase");
+        QVERIFY(mode && details && password);
+        QCOMPARE(selector.selection().value("clientMode").toString(), "auto");
+        mode->setCurrentIndex(mode->findData("legacy"));
+        QVERIFY(details->text().contains("2026-05-17"));
+        QCOMPARE(selector.selection().value("clientMode").toString(), "legacy");
+        selector.load(
+            {{"clientMode", "custom"},
+             {"clientFile", ":/resources/client-cert.pem"},
+             {"clientKeyFile", ":/resources/client-key.pem"}});
+        auto options = selector.selection();
+        QVERIFY(!options.value("clientIdentity")
+                     .value<aten::ClientIdentity>()
+                     .certificate.isNull());
+        QCOMPARE(password->echoMode(), QLineEdit::Password);
+        password->setText("do not reuse");
+        selector.load({{"clientMode", "current"}});
+        QVERIFY(password->text().isEmpty());
+        QVERIFY(!selector.selection().contains("clientFile"));
+        QVERIFY(details->text().contains("2041-05-24"));
+        selector.load({{"clientMode", "custom"}});
+        QVERIFY_EXCEPTION_THROWN(selector.selection(), aten::Error);
+    }
+
+    void protectedClientArchive()
+    {
+        const auto openssl = QStandardPaths::findExecutable("openssl");
+        if (openssl.isEmpty() || QSslSocket::activeBackend() != "openssl") {
+            QSKIP("Generating a protected P12 fixture requires OpenSSL");
+        }
+        aten::Session session;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto pem = dir.filePath("identity.pem");
+        const auto p12 = dir.filePath("identity.p12");
+        const auto identity =
+            aten::loadClientIdentity({{"clientMode", "current"}});
+        QFile file(pem);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(identity.certificate.toPem());
+        file.write(identity.key.toPem());
+        file.close();
+        ClientSelector selector(nullptr);
+        selector.load({{"clientMode", "custom"}, {"clientFile", pem}});
+        const auto combined = selector.selection()
+                                  .value("clientIdentity")
+                                  .value<aten::ClientIdentity>();
+        QVERIFY(combined.key == identity.key);
+        QCOMPARE(
+            QProcess::execute(
+                openssl,
+                {"pkcs12",
+                 "-export",
+                 "-in",
+                 pem,
+                 "-inkey",
+                 pem,
+                 "-out",
+                 p12,
+                 "-passout",
+                 "pass:fixture"}),
+            0);
+        selector.load({{"clientMode", "custom"}, {"clientFile", p12}});
+        auto* passphrase = selector.findChild<QLineEdit*>("clientPassphrase");
+        QVERIFY(passphrase);
+        passphrase->setText("incorrect");
+        QVERIFY_EXCEPTION_THROWN(selector.selection(), aten::Error);
+        passphrase->setText("fixture");
+        const auto selected = selector.selection()
+                                  .value("clientIdentity")
+                                  .value<aten::ClientIdentity>();
+        QCOMPARE(selected.certificate, identity.certificate);
+        QVERIFY(selected.key == identity.key);
+        QVERIFY(!selected.allowLegacyRetry);
+    }
 
     void restoredTabsStayDisconnected()
     {

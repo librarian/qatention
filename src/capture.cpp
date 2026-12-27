@@ -159,7 +159,6 @@ int main(int argc, char** argv)
         if (raw && QFile::exists(parser.value("raw-output"))) {
             throw aten::Error("Refusing to overwrite an existing raw packet");
         }
-        app.setProperty("clientPfx", parser.value("client-pfx"));
         QVariantMap options = {
             {"host", parser.value("host")},
             {"user", parser.value("user")},
@@ -168,6 +167,10 @@ int main(int argc, char** argv)
             {"http", parser.isSet("http")},
             {"webPort",
              integer("web-port", parser.isSet("http") ? 80 : 443, 65535)}};
+        if (parser.isSet("client-pfx")) {
+            options["clientMode"] = "custom";
+            options["clientFile"] = parser.value("client-pfx");
+        }
         aten::Session session;
         aten::Media media;
         aten::DebugLog log(
@@ -256,6 +259,7 @@ int main(int argc, char** argv)
             }
             auto mediaEndpoint =
                 endpoint.host.isEmpty() ? session.mediaEndpoint() : endpoint;
+            mediaEndpoint.identity = session.mediaEndpoint().identity;
             if (parser.isSet("vmedia-host")) {
                 mediaEndpoint.host = parser.value("vmedia-host");
             }

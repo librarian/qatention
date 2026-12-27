@@ -49,6 +49,7 @@ add_library(qatention_core STATIC
     src/core/certificatechain.cpp src/core/certificatechain.h
     src/core/nsshttp.cpp src/core/nsshttp.h src/core/nssheaders.h
     src/core/debuglog.cpp src/core/debuglog.h
+    src/core/clientidentity.cpp src/core/clientidentity.h
     src/core/media.cpp src/core/media.h src/core/megaracmedia.cpp
     src/core/mediaprotocol.cpp src/core/mediaprotocol.h
     src/core/scsi.cpp src/core/scsi.h
@@ -61,7 +62,8 @@ if(WIN32)
     target_link_libraries(qatention_core PRIVATE crypt32)
 endif()
 qt_add_resources(qatention_core vendor_certificate PREFIX / FILES
-    resources/client.pfx resources/client-cert.pem resources/client-key.pem)
+    resources/client.pfx resources/client-cert.pem resources/client-key.pem
+    resources/client-2016-cert.pem resources/client-2016-key.pem)
 
 if(ANDROID OR QATENTION_MOBILE)
     qt_add_executable(qatention src/mobile/main.cpp src/mobile/mobile.cpp src/mobile/mobile.h)
@@ -103,7 +105,11 @@ qt_add_executable(qatention-capture src/capture.cpp)
 target_link_libraries(qatention-capture PRIVATE qatention_core)
 install(TARGETS qatention-capture RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-qt_add_executable(qatention src/main.cpp src/ui/console.cpp src/ui/console.h src/ui/mainwindow.cpp src/ui/mainwindow.h)
+set(desktop_sources
+    src/ui/console.cpp src/ui/console.h
+    src/ui/mainwindow.cpp src/ui/mainwindow.h
+    src/ui/clientselector.cpp src/ui/clientselector.h)
+qt_add_executable(qatention src/main.cpp ${desktop_sources})
 target_link_libraries(qatention PRIVATE qatention_core Qt6::Widgets)
 set_target_properties(qatention PROPERTIES
     WIN32_EXECUTABLE TRUE MACOSX_BUNDLE TRUE
@@ -152,7 +158,7 @@ if(BUILD_TESTING)
     target_link_libraries(input_tests PRIVATE qatention_core Qt6::Widgets Qt6::Test)
     add_test(NAME input COMMAND input_tests)
     set_tests_properties(input PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
-    qt_add_executable(ui_tests tests/ui_tests.cpp src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/console.cpp src/ui/console.h)
+    qt_add_executable(ui_tests tests/ui_tests.cpp ${desktop_sources})
     target_link_libraries(ui_tests PRIVATE qatention_core Qt6::Widgets Qt6::Test)
     add_test(NAME ui COMMAND ui_tests)
     set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
@@ -168,7 +174,7 @@ if(BUILD_TESTING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         # Only the loopback fixture runs by default. Live BMCs require explicit credentials.
         qt_add_executable(qatention-hardware-check tests/hardware_check.cpp
-            src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/console.cpp src/ui/console.h)
+            ${desktop_sources})
         target_link_libraries(qatention-hardware-check PRIVATE qatention_core Qt6::Widgets Qt6::Test)
         add_test(NAME hardware_fixture COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/hardware_fixture.py $<TARGET_FILE:qatention-hardware-check>)

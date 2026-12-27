@@ -30,6 +30,9 @@ QVariantMap Profiles::sanitize(const QVariantMap& options)
           "switchJava",
           "frameInterval",
           "autoReconnect",
+          "clientMode",
+          "clientFile",
+          "clientKeyFile",
           "consoleTrust"})
     {
         if (options.contains(key)) {

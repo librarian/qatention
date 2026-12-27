@@ -47,6 +47,60 @@ static QByteArray frameMessage(const QByteArray& p, int w, int h)
     return b + p;
 }
 
+// Console endpoint that, like older BMC firmware, accepts one client
+// certificate.
+class PinnedConsole: public QTcpServer
+{
+public:
+    QSslKey key;
+    QSslCertificate cert, trusted;
+    QList<QSslCertificate> offered;
+    int connections = 0;
+    bool enforceExpiry = false;
+
+    void incomingConnection(qintptr descriptor) override
+    {
+        ++connections;
+        auto* socket = new QSslSocket(this);
+        socket->setSocketDescriptor(descriptor);
+        socket->setLocalCertificate(cert);
+        socket->setPrivateKey(key);
+        socket->setPeerVerifyMode(QSslSocket::VerifyPeer);
+        auto tls = socket->sslConfiguration();
+        tls.setHandshakeMustInterruptOnError(true);
+        socket->setSslConfiguration(tls);
+        // An unanswered error aborts the handshake with the matching TLS alert.
+        connect(
+            socket,
+            &QSslSocket::handshakeInterruptedOnError,
+            this,
+            [this, socket](const QSslError& error)
+            {
+                if (offered.isEmpty() ||
+                    offered.last() != error.certificate()) {
+                    offered << error.certificate();
+                }
+                if (error.certificate() == trusted &&
+                    (!enforceExpiry ||
+                     error.error() != QSslError::CertificateExpired))
+                {
+                    socket->continueInterruptedHandshake();
+                }
+            });
+        connect(
+            socket,
+            &QSslSocket::sslErrors,
+            socket,
+            [socket] { socket->ignoreSslErrors(); });
+        connect(
+            socket,
+            &QSslSocket::encrypted,
+            socket,
+            [socket] { socket->write("RFB 003.008\n"); });
+        socket->startServerEncryption();
+    }
+};
+
 class WebBmc: public QTcpServer
 {
 public:
@@ -474,6 +528,135 @@ private slots:
             QVERIFY(socket.localCertificate().toDer() == cert.toDer());
             QVERIFY(socket.privateKey().toDer() == key.toDer());
         }
+    }
+
+    void legacyClientIdentityIsTriedOnlyWhenRejected()
+    {
+        if (QSslSocket::activeBackend() != "openssl") {
+            QSKIP("The fixture needs OpenSSL to send TLS alerts");
+        }
+        const auto load = [](const QString& name)
+        {
+            QFile file(name);
+            return file.open(QIODevice::ReadOnly) ? file.readAll()
+                                                  : QByteArray();
+        };
+        Session session;   // Initializes the static certificate resource.
+        const QSslCertificate current(load(":/resources/client-cert.pem")),
+            old(load(":/resources/client-2016-cert.pem"));
+        QVERIFY(!current.isNull() && !old.isNull() && current != old);
+        PinnedConsole bmc;
+        bmc.cert = QSslCertificate(load(":/tls/tests/certificates/leaf.pem"));
+        bmc.key = QSslKey(load(":/tls/tests/certificates/leaf.key"), QSsl::Rsa);
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        const auto open =
+            [&](const QSslCertificate& trusted, QString mode = "auto")
+        {
+            bmc.connections = 0;
+            bmc.offered.clear();
+            bmc.trusted = trusted;
+            session.open(
+                {{"host", "127.0.0.1"},
+                 {"user", "fixture"},
+                 {"password", "fixture"},
+                 {"autoArm", false},
+                 {"clientMode", mode},
+                 {"clientFile", ":/resources/client.pfx"},
+                 {"port", bmc.serverPort()}});
+        };
+        const QList<QSslCertificate> onlyCurrent{current}, both{current, old};
+
+        open(current);
+        QTRY_COMPARE(session.status(), QString("Authenticating console…"));
+        QCOMPARE(bmc.offered, onlyCurrent);
+        QVERIFY(!session.mediaEndpoint().identity.legacy);
+
+        open(old);
+        QTRY_COMPARE(session.status(), QString("Authenticating console…"));
+        QCOMPARE(bmc.offered, both);
+        QVERIFY(session.mediaEndpoint().identity.legacy);
+
+        // Virtual media reuses the identity the console settled on.
+        auto endpoint = session.mediaEndpoint();
+        endpoint.mediaPort = bmc.serverPort();
+        bmc.offered.clear();
+        Media media;
+        media.probe(endpoint, true);
+        QTRY_COMPARE(bmc.offered, QList<QSslCertificate>{old});
+
+        // Neither identity is trusted: stop after one retry.
+        open(bmc.cert);
+        QTRY_VERIFY(!session.busy());
+        QCOMPARE(bmc.offered, both);
+        QVERIFY(session.status().startsWith("Console connection failed: "));
+        QCOMPARE(bmc.connections, 2);
+
+        for (const auto& mode: {"current", "custom"}) {
+            open(old, mode);
+            QTRY_VERIFY(!session.busy());
+            QCOMPARE(bmc.offered, onlyCurrent);
+            QCOMPARE(bmc.connections, 1);
+        }
+        open(old, "legacy");
+        QTRY_COMPARE(session.status(), QString("Authenticating console…"));
+        QCOMPARE(bmc.offered, QList<QSslCertificate>{old});
+        QCOMPARE(bmc.connections, 1);
+
+        bmc.enforceExpiry = true;
+        open(old);
+        QTRY_VERIFY(!session.busy());
+        QCOMPARE(bmc.offered, both);
+        QCOMPARE(bmc.connections, 2);
+        QVERIFY2(
+            session.status().contains("expired on 2026-05-17"),
+            qPrintable(session.status()));
+        session.close();
+    }
+
+    void customClientIdentity()
+    {
+        Session session;
+        QTemporaryDir dir;
+        const auto current = loadClientIdentity({{"clientMode", "current"}});
+        QVariantMap options{
+            {"host", "fixture"},
+            {"clientMode", "custom"},
+            {"clientFile", ":/resources/client-cert.pem"},
+            {"clientKeyFile", ":/resources/client-key.pem"}};
+        const auto pem = loadClientIdentity(options);
+        QCOMPARE(pem.certificate, current.certificate);
+        QVERIFY(!pem.allowLegacyRetry);
+        options["clientKeyFile"] = dir.filePath("missing");
+        QVERIFY_EXCEPTION_THROWN(loadClientIdentity(options), Error);
+        if (QSslSocket::activeBackend() != "openssl") {
+            return;
+        }
+        QFile key(dir.filePath("key.pem"));
+        QVERIFY(key.open(QIODevice::WriteOnly));
+        const auto encrypted = current.key.toPem("fixture-passphrase");
+        QVERIFY(encrypted.contains("ENCRYPTED"));
+        QCOMPARE(key.write(encrypted), encrypted.size());
+        key.close();
+        options["clientKeyFile"] = key.fileName();
+        QVERIFY_EXCEPTION_THROWN(loadClientIdentity(options, "wrong"), Error);
+        const auto unlocked = loadClientIdentity(options, "fixture-passphrase");
+        QVERIFY(unlocked.key.toDer() == current.key.toDer());
+        options["clientIdentity"] = QVariant::fromValue(unlocked);
+        options["passphrase"] = "fixture-passphrase";
+        const auto path = dir.filePath("profiles.json");
+        Profiles profiles(path);
+        QVERIFY(profiles.save("fixture", options));
+        Profiles reopened(path);
+        const auto saved = reopened.entries().first().toMap();
+        for (const auto* field: {"clientMode", "clientFile", "clientKeyFile"}) {
+            QCOMPARE(saved.value(field), options.value(field));
+        }
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto json = file.readAll();
+        QVERIFY(!json.contains("clientIdentity"));
+        QVERIFY(!json.contains("fixture-passphrase"));
+        QVERIFY(!json.contains("PRIVATE KEY"));
     }
 
     void opaquePasswordsSurviveProfileChanges()

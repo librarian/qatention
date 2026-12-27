@@ -1,53 +1,9 @@
 #include "media.h"
 
-#include <QCoreApplication>
 #include <QRandomGenerator>
-#include <QSslKey>
 #include <QWebSocket>
 
 namespace aten {
-void configureClientTls(QSslSocket* socket)
-{
-    const auto override =
-        QCoreApplication::instance()->property("clientPfx").toString();
-    const auto custom =
-        override.isEmpty()
-            ? QCoreApplication::applicationDirPath() + "/client.pfx"
-            : override;
-    QSslKey key;
-    QSslCertificate cert;
-    if (!override.isEmpty() || QFile::exists(custom)) {
-        QFile pfx(custom);
-        if (!pfx.open(QIODevice::ReadOnly)) {
-            throw Error("Cannot open client.pfx");
-        }
-        if (!QSslCertificate::importPkcs12(&pfx, &key, &cert)) {
-            throw Error(("Cannot import custom client.pfx with TLS backend " +
-                         QSslSocket::activeBackend())
-                            .toStdString());
-        }
-    } else {
-        // SecureTransport implements PEM key/certificate loading, but not Qt's
-        // PKCS#12 importer. These are the same public vendor identity as
-        // client.pfx.
-        QFile certificate(":/resources/client-cert.pem"),
-            privateKey(":/resources/client-key.pem");
-        if (!certificate.open(QIODevice::ReadOnly) ||
-            !privateKey.open(QIODevice::ReadOnly))
-        {
-            throw Error("Cannot open bundled vendor client identity");
-        }
-        cert = QSslCertificate(&certificate, QSsl::Pem);
-        key = QSslKey(&privateKey, QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
-    }
-    if (cert.isNull() || key.isNull()) {
-        throw Error("Cannot load vendor client certificate or key");
-    }
-    socket->setLocalCertificate(cert);
-    socket->setPrivateKey(key);
-    socket->setProtocol(QSsl::TlsV1_2);
-}
-
 Media::Media(QObject* parent)
     : QObject(parent)
 {
@@ -278,7 +234,10 @@ void Media::openChannel()
         this,
         &Media::ready);
     if (launch.tls) {
-        configureClientTls(channel);
+        configureClientTls(
+            channel,
+            launch.identity.certificate.isNull() ? loadClientIdentity()
+                                                 : launch.identity);
         channel->connectToHostEncrypted(launch.host, launch.mediaPort);
     } else {
         channel->connectToHost(launch.host, launch.mediaPort);

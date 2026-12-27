@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 
+#include "clientselector.h"
+
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
@@ -772,6 +774,12 @@ void MainWindow::makeMenus()
         [this]
         {
             if (auto* t = current()) {
+                if (t->options.value("clientMode") == "custom" &&
+                    !t->options.contains("clientIdentity"))
+                {
+                    connectionDialog();
+                    return;
+                }
                 t->console->cancelInput();
                 t->options["autoReconnect"] = reconnectAction->isChecked();
                 t->session->open(t->options);
@@ -999,7 +1007,7 @@ void MainWindow::connectionDialog()
     QDialog dialog(this);
     dialog.setObjectName("connectionDialog");
     dialog.setWindowTitle("Connect to a BMC");
-    dialog.resize(520, 570);
+    dialog.resize(580, 600);
     auto* outer = new QVBoxLayout(&dialog);
     auto* scroll = new QScrollArea(&dialog);
     scroll->setWidgetResizable(true);
@@ -1041,6 +1049,8 @@ void MainWindow::connectionDialog()
     form->addRow("HTTPS port", webPort);
     form->addRow("Console port", port);
     form->addRow(tls);
+    auto* identity = new ClientSelector(fields);
+    form->addRow("Client certificate", identity);
     form->addRow(untrusted);
     form->addRow(java);
     auto* note = new QLabel(
@@ -1075,6 +1085,7 @@ void MainWindow::connectionDialog()
     reload();
     auto load = [&](const QVariantMap& o)
     {
+        identity->load(o);
         savedTrust = o.value("consoleTrust").toMap();
         forgetTrust->setEnabled(!savedTrust.isEmpty());
         forgetTrust->setToolTip(savedTrust.value("sha256").toString());
@@ -1182,6 +1193,15 @@ void MainWindow::connectionDialog()
                 {"webPort", webPort->value()},
                 {"autoReconnect", reconnectAction->isChecked()},
                 {"name", label}};
+            try {
+                o.insert(identity->selection());
+            } catch (const std::exception& e) {
+                QMessageBox::warning(
+                    &dialog,
+                    "Client certificate",
+                    QString::fromUtf8(e.what()));
+                return;
+            }
             if (!savedTrust.isEmpty()) {
                 o["consoleTrust"] = savedTrust;
             }
