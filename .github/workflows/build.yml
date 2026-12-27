@@ -132,7 +132,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      QEMU_REV: f74891c39742cd4c5ba97ae94649095329bc8769
+      QEMU_REV: 9ed19aef35564dddf55d34445bc0bb2aaa588251
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
