@@ -1,0 +1,3 @@
+Attribution correction for issues #14, #15 and #16. @darkfritz2 documented the X10 JNLP layout and supplied the numeric-host test case. The F11 and display changes adapt their patches and tests.
+
+Co-authored-by: darkfritz2 <9511979+darkfritz2@users.noreply.github.com>
