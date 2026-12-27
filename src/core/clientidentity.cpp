@@ -15,8 +15,9 @@ static QByteArray readIdentityFile(const QString& path)
         throw Error(
             ("Cannot open client identity file: " + path).toStdString());
     }
-    const auto data = file.read(1024 * 1024 + 1);
-    if (data.isEmpty() || !file.atEnd() || data.size() > 1024 * 1024) {
+    constexpr qsizetype maxBytes = 1024LL * 1024;
+    const auto data = file.read(maxBytes + 1);
+    if (data.isEmpty() || !file.atEnd() || data.size() > maxBytes) {
         throw Error("Client identity file must be nonempty and at most 1 MiB");
     }
     return data;
