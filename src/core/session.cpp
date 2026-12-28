@@ -75,6 +75,13 @@ Session::Session(QObject* parent)
                      {"keys", double(keyEvents)},
                      {"pointers", double(pointerEvents)}});
             }
+            if (openBmc) {
+                if (powerPoll.elapsed() >= 5000) {
+                    openBmcPower();
+                }
+                requestFrame();
+                return;
+            }
             if (received.elapsed() > 60000) {
                 fail("BMC stopped responding", true);
                 return;
@@ -278,6 +285,12 @@ void Session::resetTransport()
     }
     web.setCookieJar(new QNetworkCookieJar(&web));
     redfishToken.clear();
+    triedLegacy = false;
+    openBmc = false;
+    pollingPower = false;
+    changingSharedIso = false;
+    sharedIsoCsrf.clear();
+    sharedIsoMessage.clear();
     supermicroTicket.clear();
     supermicroMedia = {};
     redfishSession.clear();
@@ -564,7 +577,9 @@ void Session::requestWeb(
                     ->attribute(QNetworkRequest::HttpStatusCodeAttribute)
                     .toInt();
             if (step == WebStep::Login && baseUrl.scheme() == "https" &&
-                status == 400)
+                (status == 400 ||
+                 (status == 401 && networkReply->peek(4096).contains(
+                                       ".ResourceAtUriUnauthorized"))))
             {
                 // Check the public service root before sending another login.
                 web.setCookieJar(new QNetworkCookieJar(&web));
@@ -699,16 +714,13 @@ void Session::handleWeb(const QByteArray& body, WebStep step)
             requestWeb(jnlpPath, {}, WebStep::Launch);
         }
     } else if (step == WebStep::ConsoleMenu) {
-        static const QRegularExpression re(
-            R"re(SmcCsrfInsert\s*\(\s*["']CSRF_TOKEN["']\s*,\s*["']([^"']+)["'])re",
-            QRegularExpression::CaseInsensitiveOption);
-        const auto match = re.match(QString::fromUtf8(body));
-        if (match.hasMatch()) {
+        const auto token = cgiToken(body);
+        if (!token.isEmpty()) {
             requestWeb(
                 "/cgi/op.cgi",
                 "op=remote_console&ikvm_setting=0",
                 WebStep::ConfigureJava,
-                match.captured(1).toLatin1());
+                token);
         } else {
             requestWeb(jnlpPath, {}, WebStep::Launch);
         }
@@ -889,8 +901,9 @@ bool Session::powerControls() const
 
 bool Session::mediaControls() const
 {
-    return connected() && (!megaRac || (megaRac->hasControl() &&
-                                        !megaRacMediaToken.isEmpty()));
+    return connected() && !(supermicro && redfishSession.isEmpty()) &&
+           (!megaRac ||
+            (megaRac->hasControl() && !megaRacMediaToken.isEmpty()));
 }
 
 void Session::mountMedia(Media& media, const QString& path)
@@ -898,7 +911,9 @@ void Session::mountMedia(Media& media, const QString& path)
     if (!mediaControls()) {
         return;
     }
-    if (supermicro) {
+    if (openBmc) {
+        media.mountOpenBmc(supermicroMedia, path);
+    } else if (supermicro) {
         media.openSupermicro(supermicroMedia, supermicroTicket, path);
     } else if (megaRac) {
         media.mountMegaRac(megaRacMediaRequest, megaRacMediaToken, path);
@@ -913,7 +928,10 @@ void Session::mountMedia(Media& media, const QString& path)
 
 void Session::probeMedia(Media& media)
 {
-    if (supermicro && connected()) {
+    if (!mediaControls() || openBmc) {
+        return;
+    }
+    if (supermicro) {
         media.openSupermicro(supermicroMedia, supermicroTicket);
     } else if (atenControls()) {
         media.probe(
@@ -946,6 +964,7 @@ void Session::retryWithLegacyIdentity()
     socket = nullptr;
     // The BMC refused the handshake, so the one-time token is still unused.
     try {
+        triedLegacy = true;
         launch.identity = loadClientIdentity({{"clientMode", "legacy"}});
         connectKvm();
     } catch (const std::exception& e) {
@@ -1020,6 +1039,26 @@ void Session::connectKvm()
                     received(QSsl::AlertType::UnknownCa, "alert unknown ca"))
                 {
                     retryWithLegacyIdentity();
+                    return;
+                }
+                if (triedLegacy && webAuthenticated && consoleTrust.isEmpty() &&
+                    baseUrl.scheme() == "https" && !switchJava &&
+                    received(QSsl::AlertType::UnknownCa, "alert unknown ca"))
+                {
+                    // Newer X11 firmware rejects both bundled Java identities.
+                    // Use the authenticated, same-origin HTML5 viewer instead.
+                    socket->disconnect(this);
+                    socket->abort();
+                    socket->deleteLater();
+                    socket = nullptr;
+                    launch = {};
+                    mediaLaunch = {};
+                    setStatus("Requesting Supermicro iKVM viewer…");
+                    requestWeb(
+                        "/cgi/"
+                        "url_redirect.cgi?url_name=man_ikvm_html5_bootstrap",
+                        {},
+                        WebStep::RedfishViewer);
                     return;
                 }
                 if (launch.identity.legacy &&
@@ -1206,6 +1245,18 @@ void Session::process()
                         return;
                     }
                     const auto types = buffer.mid(1, count);
+                    if (openBmc) {
+                        // Only the authenticated X14 viewer uses RFB None over
+                        // WSS.
+                        if (types != QByteArray(1, 1)) {
+                            throw Error(
+                                "Unexpected OpenBMC RFB security types");
+                        }
+                        send(types);
+                        buffer.remove(0, count + 1);
+                        phase = Phase::Auth;
+                        break;
+                    }
                     if (!types.contains(char(16))) {
                         throw Error(
                             "Only ATEN token authentication (type 16) is "
@@ -1242,7 +1293,7 @@ void Session::process()
                             "token");
                     }
                     buffer.remove(0, 4);
-                    send(QByteArray(1, 0));
+                    send(QByteArray(1, openBmc ? 1 : 0));
                     phase = Phase::Init;
                     break;
                 case Phase::Init: {
@@ -1256,12 +1307,13 @@ void Session::process()
                     if (nameLength > 65536) {
                         throw Error("Server name is too long");
                     }
-                    if (buffer.size() < 36 + nameLength) {
+                    const auto initSize = (openBmc ? 24 : 36) + nameLength;
+                    if (buffer.size() < initSize) {
                         return;
                     }
                     const QSize size(be16(buffer, 0), be16(buffer, 2));
                     decoder->resize(size);
-                    buffer.remove(0, 36 + nameLength);
+                    buffer.remove(0, initSize);
                     phase = Phase::Messages;
                     established = true;
                     deadline.stop();
@@ -1272,10 +1324,20 @@ void Session::process()
                     powerPoll.start();
                     videoBytes = frames = 0;
                     powerState = -1;
-                    send(consoleStartup());
+                    if (openBmc) {
+                        // RGBX, raw rectangles and DesktopSize. OpenBMC also
+                        // sends Tight JPEG for the live ASPEED video.
+                        send(
+                            QByteArray::fromHex(
+                                "000000002018000100ff00ff00ff000810000000"));
+                        send(QByteArray::fromHex("0200000200000000ffffff21"));
+                        openBmcPower();
+                    } else {
+                        send(consoleStartup());
+                    }
                     // The initial full request below also covers a format
                     // change.
-                    if (imageMode) {
+                    if (imageMode && !openBmc) {
                         send(displaySettings(quality, imageMode));
                     }
                     forceFull = true;
@@ -1286,7 +1348,7 @@ void Session::process()
                     break;
                 }
                 case Phase::Messages:
-                    if (!consumeMessage()) {
+                    if (!(openBmc ? consumeOpenBmc() : consumeMessage())) {
                         return;
                     }
                     received.restart();
@@ -1492,7 +1554,7 @@ bool Session::consumeMessage()
 
 void Session::requestFrame()
 {
-    if (!atenControls() || !streaming) {
+    if (!connected() || megaRac || !streaming) {
         return;
     }
     const bool overdue = pending && frameRequested.isValid() &&
@@ -1519,6 +1581,8 @@ void Session::requestFrame()
              {"full", full}});
     }
     frameRequested.restart();
+    // X14 sends a raw framebuffer alongside live JPEG for full requests.
+    // Use normal incremental RFB updates between explicit refreshes.
     send(updateRequest(decoder->image().size(), !full));
     if (full) {
         fullFrame.restart();
@@ -1551,7 +1615,7 @@ void Session::key(quint32 usage, bool down)
     } else {
         held.remove(usage);
     }
-    send(keyEvent(usage, down));
+    sendKey(usage, down);
 }
 
 void Session::pointer(int x, int y, int mask)
@@ -1569,7 +1633,7 @@ void Session::pointer(int x, int y, int mask)
         qBound(0, x, decoder->image().width() - 1),
         qBound(0, y, decoder->image().height() - 1)};
     buttons = mask;
-    send(pointerEvent(lastPointer.x(), lastPointer.y(), mask));
+    sendPointer(mask);
 }
 
 void Session::releaseInput()
@@ -1583,10 +1647,10 @@ void Session::releaseInput()
     const bool releaseButtons = buttons != 0;
     buttons = 0;
     for (auto usage: keys) {
-        send(keyEvent(usage, false));
+        sendKey(usage, false);
     }
     if (releaseButtons) {
-        send(pointerEvent(lastPointer.x(), lastPointer.y(), 0));
+        sendPointer(0);
     }
 }
 
@@ -1610,6 +1674,8 @@ void Session::power(int command)
     }
     if (megaRac) {
         megaRac->power(command);
+    } else if (openBmc) {
+        openBmcPower(command);
     } else {
         QByteArray request(2, 0);
         request[0] = 0x1a;   // Power command: off/on/reset/ACPI in byte 1.
@@ -1766,7 +1832,8 @@ QString Session::information() const
         .arg(megaRac ? baseUrl.host() : mediaLaunch.host)
         .arg(megaRac ? baseUrl.port(443) : mediaLaunch.port)
         .arg(
-            supermicro        ? "Supermicro (WSS)"
+            openBmc           ? "Supermicro OpenBMC (WSS)"
+            : supermicro      ? "Supermicro (WSS)"
             : megaRac         ? "MegaRAC (WSS)"
             : mediaLaunch.tls ? "ATEN (TLS)"
                               : "Plain TCP")

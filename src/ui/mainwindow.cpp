@@ -170,6 +170,12 @@ MainWindow::~MainWindow()
     sessions.clear();
 }
 
+QString MainWindow::Tab::mediaStatus() const
+{
+    return session->sharedIsoControls() ? session->sharedIsoStatus()
+                                        : media->status();
+}
+
 MainWindow::Tab* MainWindow::current() const
 {
     for (auto* t: sessions) {
@@ -412,7 +418,7 @@ void MainWindow::updateTabs()
             i,
             t->options.isEmpty()
                 ? "Double-click to choose a profile"
-                : t->session->status() + "\n" + t->media->status());
+                : t->session->status() + "\n" + t->mediaStatus());
         QPixmap icon(12, 12);
         icon.fill(Qt::transparent);
         QPainter painter(&icon);
@@ -440,16 +446,22 @@ void MainWindow::updateTabs()
     for (auto* action: powerActions) {
         action->setEnabled(active && active->session->powerControls());
     }
+    const bool shared = active && active->session->sharedIsoControls();
+    mountAction->setText(shared ? "Mount BMC share" : "Mount ISO…");
+    unmountAction->setText(shared ? "Eject BMC share" : "Unmount ISO");
     mountAction->setEnabled(
-        active && active->session->mediaControls() &&
-        !active->media->hasImage());
-    unmountAction->setEnabled(active && active->media->hasImage());
+        shared ? !active->session->sharedIsoBusy()
+               : active && active->session->mediaControls() &&
+                     !active->media->hasImage());
+    unmountAction->setEnabled(
+        shared ? !active->session->sharedIsoBusy()
+               : active && active->media->hasImage());
     if (auto* status = findChild<QAction*>("mediaStatus")) {
-        status->setText(active ? active->media->status() : "No session");
+        status->setText(active ? active->mediaStatus() : "No session");
     }
     if (active) {
         statusBar()->showMessage(
-            active->session->status() + "  |  " + active->media->status());
+            active->session->status() + "  |  " + active->mediaStatus());
         setWindowTitle(
             (active->name.isEmpty() ? QString() : active->name + " — ") +
             "QATENtion");
@@ -939,7 +951,7 @@ void MainWindow::makeMenus()
         [this, status]
         {
             status->setText(
-                current() ? current()->media->status() : "No session");
+                current() ? current()->mediaStatus() : "No session");
             if (auto* t = current();
                 t && t->session->connected() && !t->media->busy())
             {
@@ -953,7 +965,7 @@ void MainWindow::makeMenus()
         [this, status]
         {
             if (current()) {
-                status->setText(current()->media->status());
+                status->setText(current()->mediaStatus());
             }
         });
     storage->addSeparator();
@@ -962,6 +974,10 @@ void MainWindow::makeMenus()
         "Mount ISO…",
         [this]
         {
+            if (auto* t = current(); t && t->session->sharedIsoControls()) {
+                t->session->setSharedIsoMounted(true);
+                return;
+            }
             const auto path = QFileDialog::getOpenFileName(
                 this,
                 "Mount ISO",
@@ -976,8 +992,12 @@ void MainWindow::makeMenus()
         "Unmount ISO",
         [this]
         {
-            if (current()) {
-                current()->media->unmount();
+            if (auto* t = current()) {
+                if (t->session->sharedIsoControls()) {
+                    t->session->setSharedIsoMounted(false);
+                } else {
+                    t->media->unmount();
+                }
             }
         });
     auto* help = menuBar()->addMenu("&Help");

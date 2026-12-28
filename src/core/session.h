@@ -33,6 +33,10 @@ class Session: public QObject
     Q_PROPERTY(bool atenControls READ atenControls NOTIFY stateChanged)
     Q_PROPERTY(bool powerControls READ powerControls NOTIFY stateChanged)
     Q_PROPERTY(bool mediaControls READ mediaControls NOTIFY stateChanged)
+    Q_PROPERTY(
+        bool sharedIsoControls READ sharedIsoControls NOTIFY stateChanged)
+    Q_PROPERTY(bool sharedIsoBusy READ sharedIsoBusy NOTIFY stateChanged)
+    Q_PROPERTY(QString sharedIsoStatus READ sharedIsoStatus NOTIFY stateChanged)
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
 public:
     explicit Session(QObject* parent = nullptr);
@@ -62,11 +66,33 @@ public:
 
     bool atenControls() const
     {
-        return connected() && !megaRac;
+        return connected() && !megaRac && !openBmc;
     }
 
     bool powerControls() const;
     bool mediaControls() const;
+
+    bool sharedIsoControls() const
+    {
+        return connected() && !sharedIsoCsrf.isEmpty();
+    }
+
+    bool sharedIsoBusy() const
+    {
+        return changingSharedIso;
+    }
+
+    QString sharedIsoStatus() const
+    {
+        return sharedIsoMessage;
+    }
+
+    Q_INVOKABLE void setSharedIsoMounted(bool mount);
+
+    bool supermicroConsole() const
+    {
+        return supermicro != nullptr;
+    }
 
     bool webMedia() const
     {
@@ -191,6 +217,19 @@ private:
          pending = false, forceFull = false;
     bool closing = false, webAuthenticated = false;
     QVariantMap clientOptions;
+    bool triedLegacy = false;
+    bool openBmc = false;
+    bool pollingPower = false;
+    bool changingSharedIso = false;
+    QByteArray sharedIsoCsrf;
+    QString sharedIsoMessage;
+    void sharedIsoRequest(bool mount, int attempt);
+    void guardSupermicroReply(QNetworkReply* response);
+    static QByteArray cgiToken(const QByteArray& body);
+    bool consumeOpenBmc();
+    void openBmcPower(int command = -1);
+    void sendKey(quint32 usage, bool down);
+    void sendPointer(int mask);
     std::optional<QSsl::AlertType> peerAlert;
     quint64 generation = 0;
     QSet<quint32> held;

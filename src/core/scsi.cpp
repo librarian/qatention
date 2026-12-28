@@ -64,6 +64,15 @@ CdRom::CdRom(const QString& path)
     }
 }
 
+QByteArray CdRom::readAt(quint64 offset, quint32 length)
+{
+    const quint64 size = quint64(file.size());
+    if (offset > size || length > size - offset || !file.seek(qint64(offset))) {
+        return {};
+    }
+    return file.read(length);
+}
+
 ScsiResult CdRom::fail(AdditionalSense code)
 {
     sense = {SenseKey::IllegalRequest, code};

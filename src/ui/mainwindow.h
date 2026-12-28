@@ -35,6 +35,7 @@ private:
         QVariantMap options;
         QString name;
         int id;
+        QString mediaStatus() const;
     };
 
     aten::Profiles* profiles;

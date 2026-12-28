@@ -90,6 +90,13 @@ public:
         const QByteArray& commandBytes,
         quint32 allocationLength);
 
+    qint64 byteSize() const
+    {
+        return file.size();
+    }
+
+    QByteArray readAt(quint64 offset, quint32 length);
+
     ScsiSense lastSense() const
     {
         return sense;

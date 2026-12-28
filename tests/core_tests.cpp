@@ -6,6 +6,7 @@
 #include "core/protocol.h"
 #include "core/session.h"
 
+#include <QBuffer>
 #include <QFile>
 #include <QMessageAuthenticationCode>
 #include <QNetworkRequest>
@@ -109,6 +110,10 @@ public:
     QWebSocketServer* console = nullptr;
     bool reject = false;
     int loginError = 0;
+    bool cgiViewer = false;
+    bool sharedMounted = false, invalidShareStatus = false;
+    QList<QByteArray> shareRequests;
+    bool openBmc = false;
     QByteArray vendor = "Supermicro";
     QByteArray viewer = "/redfish/fixture.IKVM";
     QByteArray ticket = "abcdefghijklmnopqrstuv==";
@@ -142,6 +147,7 @@ public:
                     }
                     if (socket->peek(8) == "GET /kvm" ||
                         socket->peek(8) == "GET /vm " ||
+                        socket->peek(8) == "GET /pag" ||
                         socket->peek(8) == "GET / HT")
                     {
                         socket->disconnect(this);
@@ -158,7 +164,15 @@ public:
                 if (!data->contains("\r\n\r\n")) {
                     return;
                 }
+                if (data->startsWith("POST /cgi/op.cgi ") &&
+                    !data->endsWith("op=mount_iso") &&
+                    !data->endsWith("op=umount_iso") &&
+                    !data->endsWith("op=vm_status"))
+                {
+                    return;
+                }
                 if (data->startsWith("POST") &&
+                    !data->startsWith("POST /cgi/op.cgi ") &&
                     !data->contains("pwd=password") &&
                     !data->contains("password=password") &&
                     !data->contains("\"Password\":\"password\""))
@@ -174,7 +188,17 @@ public:
                         }
                     }
                 }
-                if ((console || loginError) &&
+                if (openBmc && data->startsWith("POST /cgi/login.cgi")) {
+                    body =
+                        R"({"error":{"MessageId":"Base.1.10.ResourceAtUriUnauthorized"}})";
+                    socket->write(
+                        "HTTP/1.1 401 Unauthorized\r\nConnection: "
+                        "close\r\nContent-Length: " +
+                        QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                    return;
+                }
+                if (!cgiViewer && (console || loginError) &&
                     data->startsWith("POST /cgi/login.cgi"))
                 {
                     socket->write(
@@ -197,7 +221,7 @@ public:
                     headers =
                         "X-Auth-Token: redfish-test-token\r\nSet-Cookie: "
                         "SID=test; Path=/; Secure\r\n";
-                    body = R"({"Id":"5"})";
+                    body = openBmc ? R"({"Id":"a1B2c3D4e5"})" : R"({"Id":"5"})";
                 } else if (
                     data->startsWith(
                         "GET /redfish/v1/Managers/1/Oem/Supermicro/IKVM "))
@@ -206,12 +230,50 @@ public:
                         "x-auth-token: redfish-test-token");
                     body = R"({"Current interface":"HTML 5","URI":")" + viewer +
                            R"("})";
-                } else if (data->startsWith("GET /redfish/fixture.IKVM ")) {
+                } else if (data->startsWith("GET /redfish/v1/Systems/1 ")) {
+                    body = R"({"PowerState":"Off"})";
+                } else if (data->startsWith("GET /ikvm?sess=viewer1234 ")) {
+                    headers =
+                        "Set-Cookie: IKVM-SESS=viewerCookie; Path=/; "
+                        "Secure\r\nSet-Cookie: SESSION=test; Path=/; "
+                        "Secure\r\n";
+                    body =
+                        R"(<input id="noVNC_setting_path" type="text" value="page/kvm/0">)";
+                } else if (
+                    data->startsWith("GET /redfish/fixture.IKVM ") ||
+                    data->startsWith(
+                        "GET "
+                        "/cgi/"
+                        "url_redirect.cgi?url_name=man_ikvm_html5_bootstrap "))
+                {
                     body = R"(<input type="hidden" id="entry_value" value=")" +
                            ticket + R"(">)";
+                    body +=
+                        R"re(<script>SmcCsrfInsert ("CSRF_TOKEN", "viewerCsrf");</script>)re";
+                } else if (
+                    data->startsWith("POST /cgi/op.cgi ") &&
+                    data->toLower().contains("csrf_token: viewercsrf") &&
+                    data->toLower().contains("cookie: sid=1"))
+                {
+                    const auto op = data->mid(data->indexOf("\r\n\r\n") + 4);
+                    shareRequests.append(op);
+                    if (op == "op=vm_status") {
+                        body =
+                            invalidShareStatus
+                                ? R"(<VM><CODE NO="1" STATUS="1"/>)"
+                                : QByteArray("<VM><CODE NO=\"1\" STATUS=\"") +
+                                      (sharedMounted ? "1" : "0") + "\"/></VM>";
+                    } else if (op == "op=mount_iso" || op == "op=umount_iso") {
+                        sharedMounted = op == "op=mount_iso";
+                        body = "VMCOMCODE=001";
+                    }
                 } else if (
                     data->startsWith(
-                        "DELETE /redfish/v1/SessionService/Sessions/5 ") &&
+                        openBmc
+                            ? "DELETE "
+                              "/redfish/v1/SessionService/Sessions/a1B2c3D4e5 "
+                            : "DELETE "
+                              "/redfish/v1/SessionService/Sessions/5 ") &&
                     data->toLower().contains(
                         "x-auth-token: redfish-test-token"))
                 {
@@ -245,6 +307,13 @@ public:
                         "argument><argument>1</argument><argument>0</"
                         "argument><argument>5900</argument></"
                         "application-desc></jnlp>";
+                    if (cgiViewer) {
+                        body.replace(
+                            "<argument>0</argument><argument>5900</argument>",
+                            "<argument>1</argument><argument>" +
+                                QByteArray::number(consolePort) +
+                                "</argument>");
+                    }
                 }
                 socket->write(
                     "HTTP/1.1 200 OK\r\n" + headers +
@@ -1549,6 +1618,223 @@ private slots:
         QVERIFY(s.users().isEmpty());
     }
 
+    void supermicroCgiFallback()
+    {
+        if (QSslSocket::activeBackend() != "openssl") {
+            QSKIP("TLS alert fixture requires OpenSSL");
+        }
+        Session session;
+        WebBmc bmc;
+        QFile pfx(":/resources/client.pfx");
+        QVERIFY(pfx.open(QIODevice::ReadOnly));
+        QVERIFY(QSslCertificate::importPkcs12(&pfx, &bmc.key, &bmc.cert));
+        PinnedConsole java;
+        QFile cert(":/tls/tests/certificates/leaf.pem"),
+            key(":/tls/tests/certificates/leaf.key");
+        QVERIFY(
+            cert.open(QIODevice::ReadOnly) && key.open(QIODevice::ReadOnly));
+        java.cert = java.trusted = QSslCertificate(cert.readAll());
+        java.key = QSslKey(key.readAll(), QSsl::Rsa);
+        QVERIFY(java.listen(QHostAddress::LocalHost));
+        QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
+        bmc.console = &console;
+        bmc.cgiViewer = true;
+        bmc.consolePort = java.serverPort();
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        session.open(
+            {{"host", "127.0.0.1"},
+             {"webPort", bmc.serverPort()},
+             {"user", "admin"},
+             {"password", "password"},
+             {"allowUntrusted", true},
+             {"autoReconnect", false}});
+        QTRY_VERIFY(console.hasPendingConnections() || !session.busy());
+        QVERIFY2(console.hasPendingConnections(), qPrintable(session.status()));
+        QCOMPARE(java.connections, 2);
+        QCOMPARE(bmc.redfishLogins, 0);
+        std::unique_ptr<QWebSocket> peer(console.nextPendingConnection());
+        peer->sendBinaryMessage(
+            "RFB 003.008\n" + QByteArray::fromHex("0110") + QByteArray(28, 0));
+        QByteArray init(36, 0);
+        put16(init, 0, 2);
+        put16(init, 2, 2);
+        peer->sendBinaryMessage(init);
+        QTRY_VERIFY(session.connected());
+        QVERIFY(session.atenControls() && !session.mediaControls());
+        QVERIFY(session.sharedIsoControls());
+        session.setSharedIsoMounted(true);
+        QVERIFY(session.sharedIsoBusy());
+        session.setSharedIsoMounted(false);   // Ignore overlapping commands.
+        QTRY_VERIFY(!session.sharedIsoBusy());
+        QCOMPARE(session.sharedIsoStatus(), "BMC share mounted");
+        QCOMPARE(
+            bmc.shareRequests,
+            QList<QByteArray>({"op=mount_iso", "op=vm_status"}));
+        session.setSharedIsoMounted(false);
+        QTRY_VERIFY(!session.sharedIsoBusy());
+        QCOMPARE(session.sharedIsoStatus(), "BMC share ejected");
+        QVERIFY(!bmc.sharedMounted);
+        bmc.invalidShareStatus = true;
+        session.setSharedIsoMounted(true);
+        QTRY_VERIFY(!session.sharedIsoBusy());
+        QVERIFY(session.sharedIsoStatus().contains("Could not confirm"));
+        bmc.invalidShareStatus = false;
+        session.setSharedIsoMounted(false);
+        QTRY_VERIFY(bmc.shareRequests.size() >= 7);
+        session.close();
+        QVERIFY(!session.sharedIsoControls());
+        QVERIFY(session.sharedIsoStatus().isEmpty());
+        QVERIFY(!session.sharedIsoBusy());
+        Session::waitForShutdown({&session});
+        QCOMPARE(bmc.logouts, 1);
+    }
+
+    void supermicroOpenBmc()
+    {
+        Session session;
+        WebBmc bmc;
+        QFile pfx(":/resources/client.pfx");
+        QVERIFY(pfx.open(QIODevice::ReadOnly));
+        QVERIFY(QSslCertificate::importPkcs12(&pfx, &bmc.key, &bmc.cert));
+        QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
+        bmc.console = &console;
+        bmc.openBmc = true;
+        bmc.viewer = "/ikvm?sess=viewer1234";
+        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        const QVariantMap options{
+            {"host", "127.0.0.1"},
+            {"webPort", bmc.serverPort()},
+            {"user", "admin"},
+            {"password", "password"},
+            {"allowUntrusted", true},
+            {"autoReconnect", false}};
+        QSignalSpy diagnostics(&session, &Session::diagnostic);
+        session.open(options);
+        QTRY_VERIFY(console.hasPendingConnections() || !session.busy());
+        QVERIFY2(console.hasPendingConnections(), qPrintable(session.status()));
+        std::unique_ptr<QWebSocket> peer(console.nextPendingConnection());
+        QCOMPARE(peer->requestUrl().path(), "/page/kvm/0");
+        QVERIFY(peer->request().rawHeader("Cookie").contains(
+            "IKVM-SESS=viewerCookie"));
+        QSignalSpy sent(peer.get(), &QWebSocket::binaryMessageReceived);
+        peer->sendBinaryMessage("RFB 003.008\n" + QByteArray::fromHex("0101"));
+        QTRY_COMPARE(sent.size(), 2);
+        QCOMPARE(sent[1][0].toByteArray(), QByteArray(1, 1));
+        QByteArray init(24, 0);
+        put16(init, 0, 2);
+        put16(init, 2, 2);
+        peer->sendBinaryMessage(QByteArray(4, 0) + init);
+        QTRY_COMPARE(session.hostPower(), 0);
+        QVERIFY(
+            session.connected() && !session.atenControls() &&
+            session.mediaControls());
+        QVERIFY(!session.sharedIsoControls());
+        QTRY_COMPARE(
+            sent.last()[0].toByteArray(),
+            updateRequest(QSize(2, 2), false));
+        QSignalSpy frames(&session, &Session::frameReady);
+        QByteArray rect =
+            QByteArray::fromHex("00000001000000000002000200000000");
+        peer->sendBinaryMessage(
+            rect + QByteArray::fromHex("00ff0000").repeated(4));
+        QTRY_COMPARE(frames.size(), 1);
+        QCOMPARE(
+            frames.last()[0].value<QImage>().pixelColor(0, 0).green(),
+            255);
+        QTRY_COMPARE(
+            sent.last()[0].toByteArray(),
+            updateRequest(QSize(2, 2), true));
+        QImage blue(2, 2, QImage::Format_RGB32);
+        blue.fill(Qt::blue);
+        QBuffer jpeg;
+        QVERIFY(jpeg.open(QIODevice::WriteOnly));
+        QVERIFY(blue.save(&jpeg, "JPEG"));
+        const auto n = quint32(jpeg.size());
+        QVERIFY(n >= 128 && n < 16384);
+        rect[15] = 7;
+        rect += char(0x90);
+        rect += char(128U | (n & 127U));
+        // A raw X14 frame can be followed by extra zero bytes. Split
+        // inside the next RFB header and again in the Tight length.
+        peer->sendBinaryMessage(QByteArray(10307, 0) + rect.first(1));
+        peer->sendBinaryMessage(rect.mid(1, 8));
+        peer->sendBinaryMessage(rect.mid(9));
+        peer->sendBinaryMessage(QByteArray(1, char(n >> 7U)) + jpeg.data());
+        QTRY_COMPARE(frames.size(), 2);
+        QVERIFY(frames.last()[0].value<QImage>().pixelColor(0, 0).blue() > 230);
+        session.setStreaming(false, 100, 5);
+        session.key(0x2c, true);
+        session.pointer(1, 1, 1);
+        QTRY_COMPARE(
+            sent.last()[0].toByteArray(),
+            QByteArray::fromHex("050100010001"));
+        QCOMPARE(
+            sent[sent.size() - 2][0].toByteArray(),
+            QByteArray::fromHex("0401000000000020"));
+        QTemporaryDir tmp;
+        QFile iso(tmp.filePath("test.iso"));
+        QVERIFY(iso.open(QIODevice::WriteOnly));
+        QCOMPARE(iso.write("test"), 4);
+        iso.close();
+        Media media;
+        std::unique_ptr<QWebSocket> disk;
+        QList<QByteArray> storage;
+        connect(
+            &console,
+            &QWebSocketServer::newConnection,
+            &media,
+            [&]
+            {
+                disk.reset(console.nextPendingConnection());
+                connect(
+                    disk.get(),
+                    &QWebSocket::binaryMessageReceived,
+                    &media,
+                    [&](const QByteArray& data) { storage.append(data); });
+            });
+        session.mountMedia(media, iso.fileName());
+        QTRY_VERIFY(disk);
+        QCOMPARE(disk->requestUrl().path(), "/page/vm/0/0");
+        QTRY_COMPARE(storage.size(), 1);
+        QCOMPARE(
+            storage[0],
+            QByteArray("NBDMAGICIHAVEOPT") + QByteArray::fromHex("0003"));
+        disk->sendBinaryMessage(
+            QByteArray::fromHex("0000000349484156454f50540000000700000000"));
+        disk->sendBinaryMessage(
+            QByteArray("IHAVEOPT") + QByteArray::fromHex("0000000100000000"));
+        QTRY_COMPARE(storage.size(), 3);
+        QCOMPARE(storage.last(), QByteArray::fromHex("00000000000000040003"));
+        QByteArray read = QByteArray::fromHex(
+            "25609513000000000102030405060708000000000000000000000004");
+        disk->sendBinaryMessage(read.first(18));
+        disk->sendBinaryMessage(read.mid(18));
+        QTRY_COMPARE(storage.size(), 4);
+        QCOMPARE(
+            storage.last(),
+            QByteArray::fromHex("67446698000000000102030405060708") + "test");
+        read[16] = char(255);
+        disk->sendBinaryMessage(read);
+        QTRY_COMPARE(storage.size(), 5);
+        QCOMPARE(be32(storage.last(), 4), 22U);
+        read[7] = 1;
+        disk->sendBinaryMessage(read);
+        QTRY_VERIFY(!media.busy());
+        peer->sendBinaryMessage(
+            rect + QByteArray(1, char(n >> 7U)) + QByteArray(n, 0));
+        QTRY_VERIFY(!session.busy());
+        QTRY_COMPARE(bmc.logouts, 1);
+        for (const auto& event: diagnostics) {
+            QVERIFY(!event.first().toByteArray().contains("viewer1234"));
+            QVERIFY(!event.first().toByteArray().contains("viewerCookie"));
+        }
+        bmc.viewer += "#fragment";
+        session.open(options);
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(session.status().contains("local HTML5"));
+        QTRY_COMPARE(bmc.logouts, 2);
+    }
+
     void supermicroRedfish()
     {
         Session session;
@@ -1588,6 +1874,7 @@ private slots:
         QTRY_VERIFY(session.connected());
         QVERIFY(session.information().contains("Supermicro (WSS)"));
         QVERIFY(session.mediaControls());
+        QVERIFY(!session.sharedIsoControls());
         QSignalSpy frames(&session, &Session::frameReady);
         const auto update = frameMessage(hermon(2, 2, 0x1f), 2, 2);
         peer->sendBinaryMessage(update.first(15));

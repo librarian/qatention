@@ -234,9 +234,9 @@ int main(int argc, char** argv)
     checks.check(!first.isNull(), "first-frame");
     if (session.connected() && frames) {
         const bool aten = session.atenControls();
-        const QString actual = !aten                ? "megarac"
-                               : session.webMedia() ? "supermicro"
-                                                    : "aten";
+        const QString actual = session.supermicroConsole() ? "supermicro"
+                               : !aten                     ? "megarac"
+                                                           : "aten";
         checks.report["protocol"] = actual;
         checks.check(protocol.isEmpty() || protocol == actual, "protocol");
         checks.check(!aten || session.mediaEndpoint().tls, "console-tls");

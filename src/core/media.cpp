@@ -38,7 +38,7 @@ Media::~Media()
     if (mediaSocket) {
         detachMegaRac();
     }
-    if (webChannel && phase == Serving) {
+    if (webChannel && !nbd && phase == Serving) {
         webChannel->sendBinaryMessage(mediaControl(MediaControl::Detach));
     }
     if (data) {
@@ -73,6 +73,7 @@ void Media::stop(const QString& reason)
     closeWebChannel();
     webRequest = {};
     webTicket.clear();
+    nbd = false;
     megaRacInstance = 0;
     buffer.clear();
     cd.reset();
@@ -144,7 +145,7 @@ void Media::unmount()
         } else if (phase != Detach) {
             stop("Media unmounted");
         }
-    } else if (phase == Serving) {
+    } else if (!nbd && phase == Serving) {
         keepalive.stop();
         phase = Detach;
         send(mediaControl(MediaControl::Detach));
@@ -232,7 +233,11 @@ void Media::openWebChannel()
         [this](const QByteArray& bytes)
         {
             buffer += bytes;
-            consume();
+            if (nbd) {
+                consumeNbd();
+            } else {
+                consume();
+            }
         });
     connect(
         webChannel,
@@ -261,7 +266,9 @@ void Media::openWebChannel()
             }
         });
     QWebSocketHandshakeOptions options;
-    options.setSubprotocols({"binary"});
+    if (!nbd) {
+        options.setSubprotocols({"binary"});
+    }
     webChannel->open(webRequest, options);
 }
 
@@ -364,6 +371,12 @@ void Media::openChannel()
 void Media::ready()
 {
     try {
+        if (nbd) {
+            send(
+                QByteArray("NBDMAGICIHAVEOPT", 16) +
+                QByteArray::fromHex("0003"));
+            return;
+        }
         if (webChannel) {
             if (phase == DataConnect) {
                 phase = Attach;
@@ -563,6 +576,110 @@ void Media::consume()
         }
     } catch (const std::exception& e) {
         stop(QString::fromUtf8(e.what()));
+    }
+}
+}   // namespace aten
+
+namespace aten {
+void Media::mountOpenBmc(const QNetworkRequest& request, const QString& path)
+{
+    if (busy()) {
+        return;
+    }
+    try {
+        cd = std::make_unique<CdRom>(path);
+        isoPath = path;
+        webRequest = request;
+        nbd = true;
+        phase = Initialize;
+        deadline.start(30000);
+        message = "Attaching ISO…";
+        emit changed();
+        openWebChannel();
+    } catch (const std::exception& e) {
+        stop(QString::fromUtf8(e.what()));
+    }
+}
+
+// X14 proxies a fixed newstyle NBD client over a binary WebSocket. Offer
+// only a read-only export and bound both requests and queued responses.
+void Media::consumeNbd()
+{
+    if (buffer.size() > 1024LL * 1024) {
+        stop("NBD receive limit exceeded");
+        return;
+    }
+    if (phase == Initialize) {
+        if (buffer.size() < 4) {
+            return;
+        }
+        auto flags = be32(buffer, 0);
+        if (flags != 1 && flags != 3) {
+            stop("Invalid NBD flags");
+            return;
+        }
+        noZeroes = (flags & 2U) != 0;
+        buffer.remove(0, 4);
+        phase = Attach;
+    }
+    while (phase == Attach && buffer.size() >= 16) {
+        const auto option = be32(buffer, 8);
+        const auto length = be32(buffer, 12);
+        if (!buffer.startsWith("IHAVEOPT") || length > 4096) {
+            stop("Invalid NBD option");
+            return;
+        }
+        if (buffer.size() < 16 + length) {
+            return;
+        }
+        buffer.remove(0, 16 + length);
+        if (option != 1) {
+            // NBD_REP_ERR_UNSUP makes clients fall back to EXPORT_NAME.
+            auto reject =
+                QByteArray::fromHex("0003e889045565a9000000008000000100000000");
+            put32(reject, 8, option);
+            send(reject);
+            continue;
+        }
+        const auto size = quint64(cd->byteSize());
+        QByteArray info(noZeroes ? 10 : 134, 0);
+        put32(info, 0, quint32(size >> 32U));
+        put32(info, 4, quint32(size));
+        put16(info, 8, 3);
+        phase = Serving;
+        deadline.stop();
+        send(info);
+        if (!nbd) {
+            return;
+        }
+        message = "Mounted: " + isoPath;
+        emit changed();
+    }
+    while (phase == Serving && buffer.size() >= 28) {
+        const auto cmd = be32(buffer, 4);
+        const auto length = be32(buffer, 24);
+        if (be32(buffer, 0) != 0x25609513 || (cmd != 0 && cmd != 2) ||
+            length > 1024 * 1024)
+        {
+            stop("Unsupported NBD request");
+            return;
+        }
+        if (cmd == 2) {
+            stop("Media unmounted");
+            return;
+        }
+        const quint64 offset =
+            (quint64(be32(buffer, 16)) << 32U) | be32(buffer, 20);
+        QByteArray response =
+            QByteArray::fromHex("6744669800000000") + buffer.mid(8, 8);
+        buffer.remove(0, 28);
+        const auto payload = cd->readAt(offset, length);
+        if (payload.size() != length || !length) {
+            put32(response, 4, 22);   // NBD_EINVAL
+        } else {
+            response += payload;
+        }
+        send(response);
     }
 }
 }   // namespace aten

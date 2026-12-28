@@ -247,11 +247,18 @@ ApplicationWindow {
             contentWidth: availableWidth
             ColumnLayout {
                 width: parent.width
-                Label { text: mobile.mediaStatus; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                Label { text: "Keep the app open while using a mounted ISO."; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label { text: connection.sharedIsoControls ? connection.sharedIsoStatus : mobile.mediaStatus; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label { text: connection.sharedIsoControls ? "The BMC keeps its shared ISO mounted after disconnect." : "Keep the app open while using a mounted ISO."; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 RowLayout {
+                    visible: !connection.sharedIsoControls
                     Button { text: "Mount ISO…"; enabled: connection.mediaControls && !mobile.mediaBusy; onClicked: isoPicker.open() }
                     Button { text: "Unmount"; enabled: mobile.mediaBusy; onClicked: mobile.unmountIso() }
+                }
+                RowLayout {
+                    visible: connection.sharedIsoControls
+                    enabled: !connection.sharedIsoBusy
+                    Button { text: "Mount BMC share"; onClicked: connection.setSharedIsoMounted(true) }
+                    Button { text: "Eject"; onClicked: connection.setSharedIsoMounted(false) }
                 }
             }
         }

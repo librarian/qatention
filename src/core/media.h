@@ -29,6 +29,7 @@ public:
         const QNetworkRequest& request,
         const QByteArray& ticket,
         const std::optional<QString>& path = std::nullopt);
+    void mountOpenBmc(const QNetworkRequest& request, const QString& path);
     void mountMegaRac(
         const QNetworkRequest& request,
         const QByteArray& token,
@@ -91,6 +92,9 @@ private:
     QNetworkRequest webRequest;
     QByteArray webTicket;
     void openWebChannel();
+    void consumeNbd();
+    bool nbd = false;
+    bool noZeroes = false;
     void closeWebChannel();
     quint8 megaRacInstance = 0;
     QByteArray buffer;

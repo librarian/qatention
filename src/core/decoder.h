@@ -17,6 +17,12 @@ public:
     Decoder(const Decoder&) = delete;
     Decoder& operator=(const Decoder&) = delete;
     void resize(QSize size);
+
+    void setFrame(const QImage& image)
+    {
+        frame = image;
+    }
+
     bool decode(const QByteArray& packet, quint32 encoding);
     bool decodeAspeed(
         QByteArrayView data,
