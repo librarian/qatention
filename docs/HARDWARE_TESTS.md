@@ -180,8 +180,13 @@ virtual hub ports 1 (composite keyboard and mouse) and 3 (virtual CD) to
 a diskless Linux guest. GPIO H2 and H3 drive power and reset. E2 reports
 whether the emulated PC is running.
 
-The first login takes place with Linux already running. In this emulation,
-opening the first viewer in standby can drop the WebSocket on power-up.
+The test logs in while the host is off and verifies both standby status
+and the 800×600 iKVM screen. Continuous polling during the first power
+transition can disconnect the emulated viewer. The test client pauses
+frame requests after the standby image, sends power-on and resumes video
+when the BMC reports that the host is on. Reconnect is disabled, so a
+dropped session fails the test.
+
 The test checks the green Linux console, sends Space and waits for the
 blue console through iKVM. It checks input events over the guest serial
 port, verifies a random 256 KiB payload from the virtual CD by SHA-256,

@@ -132,7 +132,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      QEMU_REV: f50b9a21b2be22c2a61a643731b0aa031e87e00e
+      QEMU_REV: b43bcda5cec470530a87262bd424322f10a359e5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -211,12 +211,12 @@ jobs:
           bash scripts/fetch_x10.sh "$lab"
           bash scripts/test_aspeed.sh "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
             "$lab/bmc.bin" "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
-      - name: Verify Supermicro X12 Redfish, iKVM, USB input, virtual CD and power control
+      - name: Verify Supermicro X12 Redfish, standby, iKVM, USB input, virtual CD and power control
         if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
         run: |
           bash scripts/test_supermicro.sh X12 "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
             "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
-      - name: Verify Supermicro X13 Redfish, iKVM, USB input, virtual CD and power control
+      - name: Verify Supermicro X13 Redfish, standby, iKVM, USB input, virtual CD and power control
         if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
         run: |
           bash scripts/test_supermicro.sh X13 "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
