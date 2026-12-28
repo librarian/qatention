@@ -297,6 +297,10 @@ detaches on timeout or Ctrl+C. The --raw-output option requires an ATEN
 ASPEED (0x57) packet. If the captured frame has none, the screenshot is saved
 and the command exits with an error. Existing screenshot/raw files are not overwritten.
 
+On Supermicro X14, the CLI waits up to three seconds after the first raw
+startup frame for live JPEG video. If only raw frames arrive, it saves the
+latest one when that wait or `--timeout` expires, whichever comes first.
+
 ## Cross-compile Windows on Linux
 
 Install the native Linux build dependencies above plus

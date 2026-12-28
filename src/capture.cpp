@@ -316,32 +316,51 @@ int main(int argc, char** argv)
                     finish(1);
                 }
             });
+        QImage standby;
+        auto saveScreenshot = [&](const QImage& frame)
+        {
+            if (finishing) {
+                return;
+            }
+            QFile screenshot(output);
+            if (!screenshot.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+                !frame.save(&screenshot, "BMP") || !screenshot.flush())
+            {
+                std::cerr << "Cannot save screenshot\n";
+                finish(1);
+            } else {
+                std::cout << "Saved " << output.toStdString() << "\n";
+                if (raw && !rawSaved) {
+                    std::cerr << "No ATEN ASPEED packet available for "
+                                 "--raw-output\n";
+                    finish(1);
+                } else {
+                    finish(0);
+                }
+            }
+        };
         QObject::connect(
             &session,
             &aten::Session::frameReady,
             &app,
-            [&](const QImage& frame)
+            [&](const QImage& frame, bool provisional)
             {
                 if (mount || finishing) {
                     return;
                 }
-                QFile screenshot(output);
-                if (!screenshot.open(
-                        QIODevice::WriteOnly | QIODevice::NewOnly) ||
-                    !frame.save(&screenshot, "BMP") || !screenshot.flush())
-                {
-                    std::cerr << "Cannot save screenshot\n";
-                    finish(1);
-                } else {
-                    std::cout << "Saved " << output.toStdString() << "\n";
-                    if (raw && !rawSaved) {
-                        std::cerr << "No ATEN ASPEED packet available for "
-                                     "--raw-output\n";
-                        finish(1);
-                    } else {
-                        finish(0);
-                    }
+                if (!provisional) {
+                    saveScreenshot(frame);
+                    return;
                 }
+                // X14 may send only raw frames in standby. Bound the wait
+                // from the first one, even if the splash keeps refreshing.
+                if (standby.isNull()) {
+                    QTimer::singleShot(
+                        3000,
+                        &app,
+                        [&] { saveScreenshot(standby); });
+                }
+                standby = frame;
             });
         QObject::connect(
             &session,
@@ -382,6 +401,13 @@ int main(int argc, char** argv)
             &app,
             [&]
             {
+                if (finishing) {
+                    return;
+                }
+                if (!standby.isNull()) {
+                    saveScreenshot(standby);
+                    return;
+                }
                 if (!mount || !mounted) {
                     std::cerr << "Timed out\n";
                 }

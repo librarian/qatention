@@ -70,6 +70,7 @@ bool Session::consumeOpenBmc()
         }
     }
     QImage frame = decoder->image();
+    bool hasJpeg = false;
     for (int i = 0; i < count; ++i) {
         if (buffer.size() < pos + 12) {
             return false;
@@ -99,6 +100,7 @@ bool Session::consumeOpenBmc()
             }
             frame = QImage(size, QImage::Format_RGB32);
             frame.fill(Qt::black);
+            hasJpeg = false;
             break;
         }
         QImage tile;
@@ -150,6 +152,7 @@ bool Session::consumeOpenBmc()
             if (reader.size() != size || !reader.read(&tile)) {
                 throw Error("Invalid OpenBMC JPEG");
             }
+            hasJpeg = true;
             pos += length;
         } else {
             throw Error("Unsupported OpenBMC rectangle");
@@ -175,7 +178,8 @@ bool Session::consumeOpenBmc()
     if (count) {
         decoder->setFrame(frame);
         ++frames;
-        emit frameReady(frame);
+        // Raw splash and resize updates precede live Tight JPEG video.
+        emit frameReady(frame, !hasJpeg);
     }
     nextFrame.start(frameInterval);
     return !partialHeader;

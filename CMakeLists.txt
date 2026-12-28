@@ -164,6 +164,7 @@ if(BUILD_TESTING)
     add_test(NAME ui COMMAND ui_tests)
     set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
     qt_add_executable(core_tests tests/core_tests.cpp)
+    add_dependencies(core_tests qatention-capture)
     target_link_libraries(core_tests PRIVATE qatention_core Qt6::Test Qt6::WebSockets)
     qt_add_resources(core_tests core_test_certificates PREFIX /tls FILES
         tests/certificates/root.pem tests/certificates/issuer.pem tests/certificates/leaf.pem tests/certificates/leaf.key)

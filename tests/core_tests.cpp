@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QMessageAuthenticationCode>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSslConfiguration>
@@ -123,6 +124,17 @@ public:
     QSslKey key;
     QSslCertificate cert;
     QList<QSslCertificate> chain;
+
+    bool listenOpenBmc(QWebSocketServer& server)
+    {
+        QFile pfx(":/resources/client.pfx");
+        console = &server;
+        openBmc = true;
+        viewer = "/ikvm?sess=viewer1234";
+        return pfx.open(QIODevice::ReadOnly) &&
+               QSslCertificate::importPkcs12(&pfx, &key, &cert) &&
+               listen(QHostAddress::LocalHost);
+    }
 
     void incomingConnection(qintptr descriptor) override
     {
@@ -1689,18 +1701,98 @@ private slots:
         QCOMPARE(bmc.logouts, 1);
     }
 
+    void openBmcCapture_data()
+    {
+        QTest::addColumn<bool>("live");
+        QTest::addColumn<int>("timeout");
+        QTest::newRow("live JPEG after raw splash") << true << 8;
+        QTest::newRow("raw standby only") << false << 8;
+        QTest::newRow("short timeout during standby") << false << 2;
+    }
+
+    void openBmcCapture()
+    {
+        QFETCH(bool, live);
+        QFETCH(int, timeout);
+        WebBmc bmc;
+        QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
+        QVERIFY(bmc.listenOpenBmc(console));
+
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto output = tmp.filePath("capture.bmp");
+        QProcess capture;
+        capture.start(
+            QCoreApplication::applicationDirPath() + "/qatention-capture",
+            {"--host",
+             "127.0.0.1",
+             "--web-port",
+             QString::number(bmc.serverPort()),
+             "--user",
+             "admin",
+             "--output",
+             output,
+             "--timeout",
+             QString::number(timeout)});
+        QVERIFY(capture.waitForStarted());
+        capture.write("password\n");
+        capture.closeWriteChannel();
+        QTRY_VERIFY(console.hasPendingConnections());
+        std::unique_ptr<QWebSocket> peer(console.nextPendingConnection());
+        QSignalSpy sent(peer.get(), &QWebSocket::binaryMessageReceived);
+        peer->sendBinaryMessage("RFB 003.008\n" + QByteArray::fromHex("0101"));
+        QTRY_COMPARE(sent.size(), 2);
+        QByteArray init(24, 0);
+        put16(init, 0, 2);
+        put16(init, 2, 2);
+        peer->sendBinaryMessage(QByteArray(4, 0) + init);
+        QTRY_COMPARE(
+            sent.last()[0].toByteArray(),
+            updateRequest({2, 2}, false));
+        QByteArray rect =
+            QByteArray::fromHex("00000001000000000002000200000000");
+        peer->sendBinaryMessage(rect + QByteArray(16, 0));
+        QTRY_COMPARE(sent.last()[0].toByteArray(), updateRequest({2, 2}, true));
+        // The second raw update replaces the splash, but live video
+        // still takes priority if it follows.
+        sent.clear();
+        peer->sendBinaryMessage(
+            rect + QByteArray::fromHex("0000ff00").repeated(4));
+        QTRY_VERIFY(!sent.isEmpty());
+        QCOMPARE(sent.last()[0].toByteArray(), updateRequest({2, 2}, true));
+        QVERIFY(!QFile::exists(output));
+        if (live) {
+            QImage green(2, 2, QImage::Format_RGB32);
+            green.fill(Qt::green);
+            QBuffer jpeg;
+            QVERIFY(jpeg.open(QIODevice::WriteOnly));
+            QVERIFY(green.save(&jpeg, "JPEG"));
+            const auto n = quint32(jpeg.size());
+            QVERIFY(n >= 128 && n < 16384);
+            rect[15] = 7;
+            rect += char(0x90);
+            rect += char(128U | (n & 127U));
+            rect += char(n >> 7U);
+            peer->sendBinaryMessage(rect + jpeg.data());
+        }
+        QTRY_COMPARE(capture.state(), QProcess::NotRunning);
+        QCOMPARE(capture.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(
+            capture.exitCode() == 0,
+            capture.readAllStandardError().constData());
+        QCOMPARE(bmc.logouts, 1);
+        QImage saved(output);
+        QCOMPARE(saved.size(), QSize(2, 2));
+        auto pixel = saved.pixelColor(0, 0);
+        QVERIFY(live ? pixel.green() > 230 : pixel.blue() == 255);
+    }
+
     void supermicroOpenBmc()
     {
         Session session;
         WebBmc bmc;
-        QFile pfx(":/resources/client.pfx");
-        QVERIFY(pfx.open(QIODevice::ReadOnly));
-        QVERIFY(QSslCertificate::importPkcs12(&pfx, &bmc.key, &bmc.cert));
         QWebSocketServer console("fixture", QWebSocketServer::NonSecureMode);
-        bmc.console = &console;
-        bmc.openBmc = true;
-        bmc.viewer = "/ikvm?sess=viewer1234";
-        QVERIFY(bmc.listen(QHostAddress::LocalHost));
+        QVERIFY(bmc.listenOpenBmc(console));
         const QVariantMap options{
             {"host", "127.0.0.1"},
             {"webPort", bmc.serverPort()},

@@ -160,7 +160,7 @@ signals:
     void powerResult(const QString& message);
     void unsupportedFrame(const QByteArray& packet);
     void stateChanged();
-    void frameReady(const QImage& image);
+    void frameReady(const QImage& image, bool provisional = false);
     void clearFrame();
 
 private:
