@@ -128,11 +128,11 @@ jobs:
           if-no-files-found: error
 
   aspeed:
-    name: Supermicro X10, X12, X13 and ASUS W880 firmware with x86 hosts
+    name: Supermicro X10–X14 and ASUS W880 firmware with x86 hosts
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 105
     env:
-      QEMU_REV: b43bcda5cec470530a87262bd424322f10a359e5
+      QEMU_REV: e5ee40bfa59d4bd292ca675b72e8612f3c7b5e89
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,12 +148,14 @@ jobs:
       - name: Install emulator, guest and client dependencies
         run: |
           sudo apt-get update
+          # Only the X11 namespace should run a file server.
+          sudo systemctl mask --runtime smbd.service nmbd.service samba-ad-dc.service
           sudo apt-get install -y --no-install-recommends \
             build-essential ninja-build pkg-config python3-venv python3-pip \
             python3-setuptools python3-wheel libglib2.0-dev libpixman-1-dev \
             libslirp-dev libusbredirparser-dev libseccomp-dev libfdt-dev zlib1g-dev bison flex \
             libnss3-dev libspdlog-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
-            nasm xorriso cpio kmod busybox-static zstd linux-image-generic iproute2
+            nasm xorriso cpio kmod busybox-static zstd linux-image-generic iproute2 libjpeg-dev samba util-linux
       - name: Cache the firmware-free emulator kit
         id: emulator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -211,6 +213,27 @@ jobs:
           bash scripts/fetch_x10.sh "$lab"
           bash scripts/test_aspeed.sh "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
             "$lab/bmc.bin" "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
+      - name: Verify Supermicro X11 CGI viewer, USB input, shared CD and power control
+        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        run: |
+          # Some Ubuntu runners restrict user namespaces. Scope any exception
+          # to a private copy of unshare for the duration of this step.
+          if ! unshare --map-current-user --net --keep-caps ip link set lo up; then
+            lab=$(mktemp -d)
+            install -m 0700 "$(command -v unshare)" "$lab/unshare"
+            cat > "$lab/profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile qatention-x11 "$lab/unshare" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$lab/profile"
+            trap 'sudo apparmor_parser -R "$lab/profile"; rm -rf "$lab"' EXIT
+            export PATH="$lab:$PATH"
+          fi
+          bash scripts/test_supermicro.sh X11 "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
+            "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
       - name: Verify Supermicro X12 Redfish, standby, iKVM, USB input, virtual CD and power control
         if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
         run: |
@@ -220,6 +243,11 @@ jobs:
         if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
         run: |
           bash scripts/test_supermicro.sh X13 "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
+            "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
+      - name: Verify Supermicro X14 OpenBMC video, USB input, NBD virtual CD and power control
+        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        run: |
+          bash scripts/test_supermicro.sh X14 "$RUNNER_TEMP/kit" "$RUNNER_TEMP/clients" \
             "$RUNNER_TEMP/vmlinuz" /bin/busybox "$GUEST_RELEASE"
       - name: Verify ASUS W880 MegaRAC video, USB input, virtual CD and power control
         if: ${{ !cancelled() && steps.guest.outcome == 'success' }}

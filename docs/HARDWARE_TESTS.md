@@ -158,6 +158,49 @@ bash scripts/test_asus.sh "$KIT" build-asus "$ASUS" \
   "/boot/vmlinuz-$(uname -r)" /bin/busybox
 ```
 
+### Supermicro X11 and X14
+
+CI boots each board in a separate step. The emulator kit requires libjpeg
+for AST2600 capture. Run the protocol fixtures with
+`build/core_tests supermicroCgiFallback supermicroOpenBmc`.
+
+Use the same kit, kernel and static BusyBox as X10, plus Python 3.11 or
+newer. For X11, put `smbd`, `unshare` and `ip` on PATH and enable unprivileged
+user and network namespaces. The launcher creates a private loopback network.
+The X11 CIFS client requires SMB1, so the temporary read-only server must
+stay isolated. The script downloads and verifies each package. To use a local
+ZIP, append its path as the last argument.
+
+```bash
+RELEASE=$(uname -r)
+KERNEL="/boot/vmlinuz-$RELEASE"
+cmake -S "$KIT/qatention/usb-key" -B build-smci -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
+cmake --build build-smci --target asus-client
+for board in X11 X14; do
+  bash scripts/test_supermicro.sh "$board" "$KIT" build-smci \
+    "$KERNEL" /bin/busybox "$RELEASE"
+done
+```
+
+| Firmware | Raw image SHA-256 |
+| --- | --- |
+| [X11SSL-F 1.82](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X11SSL-F/BMC) | `56cdbe35b1c149b17a10d9a649eed9f9b80b5862ceb3f604efb481e0f38d524b` |
+| [X14SAE-F 01.03.11.01](https://www.supermicro.com/en/support/resources/downloadcenter/firmware/MBD-X14SAE-F/BMC) | `9114f3a10e40f645608d333bdbfeb81a3c4e918a3c7ef8888b943148a614ce9b` |
+
+Both tests require a green Linux console, a blue frame after Space release,
+absolute mouse motion and button events, a matching SHA-256 digest for the
+random file on the virtual CD, CD removal, reset of the same VM, ACPI
+shutdown, forced off, cold boots and logout.
+
+* X11 mounts a share configured on the disposable BMC. QATENtion uses the
+  authenticated CGI commands and checks the reported mount state. The
+  firmware serves an RFB console on `/vm`, so this test does not exercise
+  local ISO streaming.
+* X14 checks the standby frame, sends input through RFB and streams the
+  ISO over NBD. USB port 6 carries the composite keyboard and mouse, port
+  2 carries the CD and port 1 stays disconnected to isolate the guest.
+
 ### Supermicro X12 and X13
 
 The core suite exercises the Redfish login, viewer link validation, binary

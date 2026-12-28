@@ -35,6 +35,29 @@ Existing installations keep their saved preference. If high-resolution video
 is slow or corrupted, select Server default and reconnect, or try 4:2:2 at
 quality 6. The controller may retain its last setting across connections.
 
+## Supermicro X11 and X14 consoles
+
+Use automatic HTTPS login with the BMC web credentials. These two paths
+have been tested with vendor firmware in QEMU.
+
+* **X11SSL-F 1.82** supports video, keyboard, mouse and power. If the
+  controller rejects both bundled Java identities, QATENtion requests
+  the HTML5 viewer over the existing HTTPS session. This fallback requires
+  automatic client certificate selection, no console pin and no forced
+  switch to Java. For virtual media, configure the network ISO on the
+  BMC's **Virtual Media → CD-ROM Image** page. In QATENtion, choose
+  **Storage → Mount BMC share**. Use **Eject BMC share** when finished.
+  The controller owns the mount and can keep it after disconnect. QATENtion
+  leaves the share settings unchanged. The HTML5 fallback cannot stream a
+  local ISO file.
+* **X14SAE-F 01.03.11.01** uses Supermicro OpenBMC. QATENtion opens its
+  authenticated HTML5 console, decodes raw and JPEG video, sends power
+  commands through Redfish and serves a read-only ISO over NBD. Linux in
+  the emulated host verified USB keyboard and absolute mouse events.
+
+See [X11 and X14 firmware tests](docs/HARDWARE_TESTS.md#supermicro-x11-and-x14)
+for the verified configurations and limitations.
+
 ## Supermicro X12 and X13 consoles
 
 Use automatic connection with the BMC's HTTPS address, web credentials and
@@ -106,7 +129,7 @@ OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspa
 See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
 the offscreen checker against a real ATEN, Supermicro or MegaRAC controller, or boot
 a disposable guest with a simulated IPMI BMC and verify its screen changes.
-Linux CI also runs [Supermicro X10, X12, X13 and ASUS W880 firmware in QEMU](docs/HARDWARE_TESTS.md#vendor-firmware-in-qemu)
+Linux CI also runs [Supermicro X10–X14 and ASUS W880 firmware in QEMU](docs/HARDWARE_TESTS.md#vendor-firmware-in-qemu)
 to test iKVM video, USB input, virtual media and host power control.
 
 ### Managed native dependencies
