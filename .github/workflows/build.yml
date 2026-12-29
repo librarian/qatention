@@ -81,9 +81,12 @@ jobs:
         run: |
           bash scripts/build_qtwebsockets.sh qt-windows/6.8.3/mingw_64 "$RUNNER_TEMP/qtwebsockets-windows" bin/Qt6WebSockets.dll \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/mingw64.cmake" -DQT_HOST_PATH="$QT_ROOT_DIR"
+      - name: Build bundled OCR
+        run: bash scripts/build_ocr.sh "$RUNNER_TEMP/ocr" '${{ matrix.target }}'
       - name: Configure
         run: |
-          args=(-DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          args=("-DQATENTION_OCR_BUNDLE=$RUNNER_TEMP/ocr/bundle"
+                -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
                 -DVCPKG_TARGET_TRIPLET=x64-linux-qatention)
           if [[ '${{ matrix.target }}' == 'windows-x64' ]]; then
             args+=(-DVCPKG_TARGET_TRIPLET=x64-mingw-qatention
@@ -118,7 +121,11 @@ jobs:
           done
       - name: Test installed Linux application
         if: matrix.target == 'linux-x64'
-        run: python scripts/smoke_installed.py dist
+        run: |
+          python scripts/smoke_installed.py dist
+          test -x dist/bin/tesseract
+          test -s dist/bin/tessdata/eng.traineddata
+          TESSDATA_PREFIX=/nonexistent python tests/capture_shutdown_test.py dist/bin/qatention-capture
       - name: Create ZIP
         run: python scripts/archive.py dist qatention-${{ matrix.target }}.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -130,8 +137,9 @@ jobs:
   aspeed:
     name: Supermicro X10–X14 and ASUS W880 firmware with x86 hosts
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    timeout-minutes: 135
     env:
+      QATENTION_TEST_AGENT: "1"
       QEMU_REV: e5ee40bfa59d4bd292ca675b72e8612f3c7b5e89
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,7 +163,7 @@ jobs:
             python3-setuptools python3-wheel libglib2.0-dev libpixman-1-dev \
             libslirp-dev libusbredirparser-dev libseccomp-dev libfdt-dev zlib1g-dev bison flex \
             libnss3-dev libspdlog-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
-            nasm xorriso cpio kmod busybox-static zstd linux-image-generic iproute2 libjpeg-dev samba util-linux
+            tesseract-ocr tesseract-ocr-eng nasm xorriso cpio kmod busybox-static zstd linux-image-generic iproute2 libjpeg-dev samba util-linux
       - name: Cache the firmware-free emulator kit
         id: emulator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

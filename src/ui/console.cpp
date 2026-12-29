@@ -1,6 +1,7 @@
 #include "console.h"
 
 #include "core/input.h"
+#include "core/keyboard.h"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -16,131 +17,6 @@
 #endif
 #include <QCryptographicHash>
 #include <QUrl>
-
-// Semantic US-keyboard fallback. Physical layout support is deliberately
-// isolated here.
-static quint32 usageFor(int key)
-{
-    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
-        return quint32(4 + key - Qt::Key_A);
-    }
-    if (key >= Qt::Key_1 && key <= Qt::Key_9) {
-        return quint32(0x1e + key - Qt::Key_1);
-    }
-    if (key >= Qt::Key_F1 && key <= Qt::Key_F12) {
-        return quint32(0x3a + key - Qt::Key_F1);
-    }
-    switch (key) {
-        case Qt::Key_0:
-        case Qt::Key_ParenRight:
-            return 0x27;
-        case Qt::Key_Exclam:
-            return 0x1e;
-        case Qt::Key_At:
-            return 0x1f;
-        case Qt::Key_NumberSign:
-            return 0x20;
-        case Qt::Key_Dollar:
-            return 0x21;
-        case Qt::Key_Percent:
-            return 0x22;
-        case Qt::Key_AsciiCircum:
-            return 0x23;
-        case Qt::Key_Ampersand:
-            return 0x24;
-        case Qt::Key_Asterisk:
-            return 0x25;
-        case Qt::Key_ParenLeft:
-            return 0x26;
-        case Qt::Key_Return:
-        case Qt::Key_Enter:
-            return 0x28;
-        case Qt::Key_Escape:
-            return 0x29;
-        case Qt::Key_Backspace:
-            return 0x2a;
-        case Qt::Key_Tab:
-        case Qt::Key_Backtab:
-            return 0x2b;
-        case Qt::Key_Space:
-            return 0x2c;
-        case Qt::Key_Minus:
-        case Qt::Key_Underscore:
-            return 0x2d;
-        case Qt::Key_Equal:
-        case Qt::Key_Plus:
-            return 0x2e;
-        case Qt::Key_BracketLeft:
-        case Qt::Key_BraceLeft:
-            return 0x2f;
-        case Qt::Key_BracketRight:
-        case Qt::Key_BraceRight:
-            return 0x30;
-        case Qt::Key_Backslash:
-        case Qt::Key_Bar:
-            return 0x31;
-        case Qt::Key_Semicolon:
-        case Qt::Key_Colon:
-            return 0x33;
-        case Qt::Key_Apostrophe:
-        case Qt::Key_QuoteDbl:
-            return 0x34;
-        case Qt::Key_QuoteLeft:
-        case Qt::Key_AsciiTilde:
-            return 0x35;
-        case Qt::Key_Comma:
-        case Qt::Key_Less:
-            return 0x36;
-        case Qt::Key_Period:
-        case Qt::Key_Greater:
-            return 0x37;
-        case Qt::Key_Slash:
-        case Qt::Key_Question:
-            return 0x38;
-        case Qt::Key_CapsLock:
-            return 0x39;
-        case Qt::Key_ScrollLock:
-            return 0x47;
-        case Qt::Key_NumLock:
-            return 0x53;
-        case Qt::Key_Print:
-            return 0x46;
-        case Qt::Key_Pause:
-            return 0x48;
-        case Qt::Key_Insert:
-            return 0x49;
-        case Qt::Key_Home:
-            return 0x4a;
-        case Qt::Key_PageUp:
-            return 0x4b;
-        case Qt::Key_Delete:
-            return 0x4c;
-        case Qt::Key_End:
-            return 0x4d;
-        case Qt::Key_PageDown:
-            return 0x4e;
-        case Qt::Key_Right:
-            return 0x4f;
-        case Qt::Key_Left:
-            return 0x50;
-        case Qt::Key_Down:
-            return 0x51;
-        case Qt::Key_Up:
-            return 0x52;
-        case Qt::Key_Control:
-            return 0xe0;
-        case Qt::Key_Shift:
-            return 0xe1;
-        case Qt::Key_Alt:
-            return 0xe2;
-        case Qt::Key_Meta:
-            return 0xe3;
-        case Qt::Key_AltGr:
-            return 0xe6;
-        default:
-            return 0;
-    }
-}
 
 static quint32 physicalUsage(QKeyEvent* e)
 {
@@ -297,7 +173,7 @@ static quint32 physicalUsage(QKeyEvent* e)
                 break;
         }
     }
-    return usageFor(e->key());
+    return aten::usageFor(e->key());
 }
 
 Console::Console(QWidget* parent)
@@ -353,12 +229,10 @@ Console::Console(QWidget* parent)
                 pasteText.clear();
                 return;
             }
-            bool shift = false;
-            auto usage = characterUsage(pasteText[pasteAt++], shift);
-            if (usage) {
-                connection->combo(
-                    shift ? QList<quint32>{0xe1, usage}
-                          : QList<quint32>{usage});
+            const auto keys =
+                aten::characterKeys(pasteText[pasteAt++], pasteLayout);
+            if (!keys.isEmpty()) {
+                connection->combo(keys);
             }
         });
     connect(
@@ -396,9 +270,10 @@ quint32 Console::characterUsage(QChar c, bool& shift)
     return aten::characterUsage(c, shift);
 }
 
-void Console::paste(const QString& text)
+void Console::paste(const QString& text, const QString& layout)
 {
     release();
+    pasteLayout = layout;
     pasteText = text;
     pasteAt = 0;
     pasteTimer.start();

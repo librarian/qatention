@@ -13,6 +13,10 @@ parser.add_argument('--wine', default='wine')
 args = parser.parse_args()
 qt, openssl, build, dest = (getattr(args, name).resolve() for name in ('qt', 'openssl', 'build', 'dest'))
 bin_dir = dest / 'bin'
+for name in ('tesseract.exe', *(f'tessdata/{lang}.traineddata' for lang in
+              ('eng', 'deu', 'fra', 'ita', 'nld', 'pol', 'rus', 'spa', 'ukr'))):
+    if not (bin_dir / name).is_file():
+        raise RuntimeError(f'Missing bundled OCR file: {name}')
 
 def windows(path):
     return 'Z:' + str(Path(path).resolve()).replace('/', '\\')

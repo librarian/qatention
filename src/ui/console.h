@@ -25,6 +25,11 @@ public:
     void setSession(aten::Session* s);
     void paintEvent(QPaintEvent* event) override;
 
+    QImage snapshot() const
+    {
+        return frame;
+    }
+
     QSize remoteFrameSize() const
     {
         return frame.size();
@@ -42,7 +47,7 @@ public:
         diagnostics = enabled;
     }
 
-    void paste(const QString& text);
+    void paste(const QString& text, const QString& layout = "us");
     static quint32 characterUsage(QChar c, bool& shift);
     Q_INVOKABLE bool saveScreenshot(const QUrl& file);
 signals:
@@ -69,7 +74,7 @@ private:
     bool diagnostics = false;
     bool actual = false, smooth = false;
     QTimer pasteTimer;
-    QString pasteText;
+    QString pasteText, pasteLayout;
     qsizetype pasteAt = 0;
     QHash<quint64, quint32> held;
     QList<quint64> pendingModifiers;

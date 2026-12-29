@@ -50,6 +50,7 @@ private:
     int fps = 0, fullSeconds = 5, quality = 11, mode = 0;
     int nextTabId = 1;
     QString traceFolder;
+    QString pasteLayout = "us", ocrLanguage = "eng";
     bool smoke = false, closing = false;
     Tab* current() const;
     Tab* addTab(const QString& name = {});
@@ -60,5 +61,6 @@ private:
     void mountIso(const QString& path);
     void paste();
     void screenshot();
+    void copyScreenText();
     void saveSettings();
 };

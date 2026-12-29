@@ -48,6 +48,15 @@ only when comparing known images. A static desktop may legitimately return
 two identical images. Replay checks consistency, while the VM test below
 compares against independently known pixels.
 
+Add `--ocr` to include the last decoded frame's text in the JSON field
+`screenText`. Recognition runs after disconnect using the same
+[Tesseract setup](../README.md#copy-console-text-desktop) as the desktop.
+An empty string means no text was detected. A missing engine, missing frame
+or recognition failure adds `ocrError` and fails the check. For example,
+to check for a login prompt, pipe the result to
+`jq -e '.passed and (.screenText | contains("login:"))'`. Treat console
+text as untrusted input and keep sensitive output out of CI logs.
+
 Each run prints one JSON result with a `passed` boolean, a `failures` list
 and measurements such as `frames`, `packets`, `mismatches` and `logoutHttp`.
 Exit status 0 means success, 1 means a failed check, and 2 means invalid
@@ -60,8 +69,9 @@ The default `hardware_fixture` test runs the checker against a local HTTPS
 and TLS console server. It covers successful refresh, stalled video, incorrect
 expectations, invalid input and a rejected logout.
 
-On Linux, install `qemu-system-x86` and `nasm` and enable the VM test in the
-same desktop build directory. The Linux desktop CI job enables it automatically.
+On Linux, install `qemu-system-x86` and `nasm`. Use a desktop build with
+[bundled OCR](../README.md#copy-console-text-desktop) or install Tesseract
+with English data. Linux desktop CI uses the bundled engine and model.
 
 ```sh
 cmake -S . -B build -DQATENTION_QEMU_TEST=ON
@@ -77,6 +87,17 @@ reply. On the client's refresh request, the fixture sends Space through
 [QMP](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html) and reads
 the new blue screen. A loopback server encodes the two VGA captures as ATEN
 Hermon RGB555 frames. The test checks both decoded image hashes independently.
+A second Space switches the guest to BIOS text mode. A new checker session
+reads the actual VGA pixels with `--ocr` and must return the two lines
+`System ready` and `Console login:` exactly.
+
+The test then connects `qatention-capture --agent` to the loopback console.
+It requests word boxes, types `ok`, sends Enter and clicks the center of
+`System`. The fixture translates the client's ATEN keyboard and pointer
+packets into QMP input events. The boot sector checks the BIOS keystrokes
+and PS/2 mouse motion, left press within the expected character cells and
+button release. It signals success through QEMU's debug port. This tests
+the agent and guest input path without vendor firmware.
 
 QEMU supplies the guest, VGA and IPMI device. The test server supplies the
 vendor login and video protocol. The tests below run vendor firmware with
@@ -253,3 +274,25 @@ for board in X12 X13; do
     "$KERNEL" /bin/busybox "$RELEASE"
 done
 ```
+
+### Agent OCR and USB input on X12, X13 and X14
+
+The firmware job sets `QATENTION_TEST_AGENT=1` to boot a fresh snapshot
+from the same verified ZIP after each board's power and media checks.
+For a local run, build `qatention-capture` alongside `asus-client` and
+install Tesseract with English data or use a build with bundled OCR.
+
+```bash
+cmake --build build-smci --target qatention-capture asus-client
+QATENTION_TEST_AGENT=1 bash scripts/test_supermicro.sh X12 "$KIT" build-smci \
+  "$KERNEL" /bin/busybox "$RELEASE"
+```
+
+The agent keeps one iKVM connection open. It requests
+`{"op":"ocr","words":true}`, finds **System** on the live 640×480 Linux
+console, checks its position, types `ok`, sends Enter and clicks the center
+of the word. The test reads the vendor USB devices through Linux evdev
+over a separate serial connection. It checks ordered key presses and
+releases, both absolute axes within one pixel and a left-button press and
+release. QMP supplies the screen and GPIO setup. All input travels through
+the firmware.

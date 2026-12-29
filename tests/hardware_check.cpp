@@ -1,3 +1,4 @@
+#include "core/ocr.h"
 #include "ui/mainwindow.h"
 
 #include <QApplication>
@@ -110,6 +111,8 @@ int main(int argc, char** argv)
          {"expect-size", "Require the given resolution", "WIDTHxHEIGHT"},
          {"probe-media", "Query ATEN storage slots without attaching media"},
          {"timeout", "Seconds per live check (1-120)", "seconds", "30"},
+         {"ocr-language", "OCR language codes, e.g. eng+rus", "codes", "eng"},
+         {"ocr", "Include recognized text from the last frame in screenText"},
          {"frame-hashes",
           "Include SHA-256 of first and refreshed ARGB32 frames"}});
     if (!parser.parse(app.arguments())) {
@@ -289,6 +292,16 @@ int main(int argc, char** argv)
                 "replay");
         } catch (const std::exception&) {
             checks.check(false, "replay");
+        }
+    }
+    if (parser.isSet("ocr")) {
+        const auto result =
+            aten::recognizeScreen(latest, parser.value("ocr-language"));
+        if (result.error.isEmpty()) {
+            checks.report["screenText"] = result.text;
+        } else {
+            checks.report["ocrError"] = result.error;
+            checks.check(false, "ocr");
         }
     }
     return checks.finish();

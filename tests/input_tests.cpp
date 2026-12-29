@@ -1,3 +1,4 @@
+#include "core/keyboard.h"
 #include "mockconsole.h"
 #include "ui/console.h"
 
@@ -9,6 +10,22 @@ class InputTests: public QObject
 {
     Q_OBJECT
 private slots:
+
+    void layoutCharacters()
+    {
+        using aten::characterKeys;
+        QCOMPARE(characterKeys('@', "us"), QList<quint32>({0xe1, 0x1f}));
+        QCOMPARE(characterKeys('@', "gb"), QList<quint32>({0xe1, 0x34}));
+        QCOMPARE(characterKeys('@', "nl"), QList<quint32>({0x35}));
+        QCOMPARE(characterKeys('@', "de"), QList<quint32>({0xe6, 0x14}));
+        QCOMPARE(characterKeys('a', "fr"), QList<quint32>({0x14}));
+        QCOMPARE(characterKeys(u'ñ', "es"), QList<quint32>({0x33}));
+        QCOMPARE(characterKeys(u'è', "it"), QList<quint32>({0x2f}));
+        QCOMPARE(characterKeys(u'Ł', "pl"), QList<quint32>({0xe1, 0xe6, 0xf}));
+        QCOMPARE(characterKeys(u'ї', "ua"), QList<quint32>({0x30}));
+        QCOMPARE(characterKeys(u'Я', "ru"), QList<quint32>({0xe1, 0x1d}));
+        QVERIFY(characterKeys(u'Я', "us").isEmpty());
+    }
 
     void physicalKeys_data()
     {

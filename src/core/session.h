@@ -59,6 +59,11 @@ public:
         return phase == Phase::Messages;
     }
 
+    bool canSendInput() const
+    {
+        return connected() && controlling;
+    }
+
     bool displayPreferencesAvailable() const
     {
         return !connected() || atenControls();

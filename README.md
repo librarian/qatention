@@ -281,15 +281,58 @@ contains console pixels. Logs live in the application's local data directory.
 **Clear log** removes the current log, its rotated copy and the unsupported
 frame dump. Video traces saved in a folder you selected remain there.
 
+## Copy console text (desktop)
+
+Choose **Keys → Select text on screen** to freeze the current frame locally.
+Recognized words are underlined. Click a word or drag across words and lines,
+then use **Copy selection** or the usual copy shortcut. Select All works too.
+Press Esc or **Resume live view** to return to the latest frame. Selection
+gestures and copy shortcuts stay local while the BMC session remains open.
+
+Choose **Keys → Copy screen text…** for a plain text preview instead.
+Select part of the preview and copy it, or use **Copy all**. The preview
+stays on the same frame while the host screen changes. Check the result
+before using it, especially punctuation, identifiers and commands.
+
+Choose **Keys → Paste keyboard layout** to match the remote keyboard and
+**Keys → OCR language** for the preview and overlay. The desktop remembers
+these choices independently. Physical key forwarding is unchanged.
+
+Desktop archives include Tesseract and nine
+[tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) models
+(about 29 MiB total). Recognition runs locally on the CPU, on demand. The application
+pipes the image to Tesseract in memory. OCR output can contain sensitive data.
+
+For a local Linux build with the same helper, run these commands before
+building the desktop targets. The script downloads and verifies the sources
+and model, then builds a static Leptonica library and Tesseract executable.
+
+```sh
+bash scripts/build_ocr.sh "$PWD/build-ocr" linux-x64
+cmake -S . -B build -DQATENTION_OCR_BUNDLE="$PWD/build-ocr/bundle"
+```
+
+Without a bundled helper, development builds look for `tesseract` on PATH
+with English data installed. On Debian or Ubuntu use `tesseract-ocr` and
+`tesseract-ocr-eng`. Windows and macOS cross-builds use the matching target
+argument from the desktop workflows.
+
 ## Diagnostic CLI
 
 Both archives include bin/qatention-capture (with .exe on Windows).
 Passwords are prompted without terminal echo.
 
     qatention-capture --host bmc.example --user ADMIN --output console.bmp
+    qatention-capture --host bmc.example --user ADMIN --ocr
     qatention-capture --host bmc.example --user ADMIN --mount-iso installer.iso --timeout 600
     qatention-capture --check-native-decoder
     qatention-capture --help
+
+Use `--ocr-language rus` or `--ocr-language eng+rus` with `--ocr` on either CLI.
+With `--ocr`, stdout contains only recognized UTF-8 text. An empty line
+means no text was detected. OCR errors go to stderr with exit status 1.
+Add `--output console.bmp` to also save the same frame. For JSON output see
+[hardware checks](docs/HARDWARE_TESTS.md).
 
 Options include existing --jnlp, --raw-output, --web-port, --http,
 --client-pfx, media endpoint overrides, and --verify-cert. ISO capture mode
@@ -301,6 +344,113 @@ On Supermicro X14, the CLI waits up to three seconds after the first raw
 startup frame for live JPEG video. If only raw frames arrive, it saves the
 latest one when that wait or `--timeout` expires, whichever comes first.
 
+### Persistent agent session
+
+Start one child process per console with stdin and stdout pipes. For example,
+
+    qatention-capture --agent --host bmc.example --user ADMIN --verify-cert
+
+Write the password followed by a newline to stdin (omit it with `--jnlp`).
+Read the first JSON line from stdout and wait for `"event":"ready"` before
+sending requests. Keep the process and both pipes open between requests.
+The process runs in the foreground and owns one KVM session. It opens no
+listening port. `key` and `type` send keyboard input. `mouse` sends pointer input.
+
+Send one UTF-8 JSON object per line, flush, and read one line in response.
+Requests are handled in order. An optional `id` is echoed. For example,
+
+```json
+{"id":1,"op":"status"}
+{"id":2,"op":"ocr"}
+{"id":3,"op":"refresh"}
+{"id":4,"op":"screenshot"}
+{"id":5,"op":"key","key":"F11"}
+{"id":6,"op":"key","key":"Ctrl+Alt+F2"}
+{"id":7,"op":"type","text":"hostname"}
+{"id":8,"op":"key","key":"Enter"}
+{"id":9,"op":"quit"}
+```
+
+- `status` returns the latest frame number, width, height and `provisional`
+  flag. A provisional image may be a standby screen. Check `canSendInput`
+  before sending keys. View-only sessions reject keyboard requests.
+- `key` presses and releases one key or chord using Qt portable shortcut
+  names, including `Esc`, `Tab`, `Up`, `Down`, `F1`–`F12` and `Ctrl+C`.
+- `type` sends 1–4096 characters at 20 ms intervals, including
+  Tab and newline (Enter). It validates the whole string before typing.
+  The reply reports `typed`, including partial progress if control is lost.
+  Success means input was sent. Check the screen for the host's response.
+- `ocr` returns `screenText`. `screenshot` returns a base64 PNG in
+  `pngBase64`. Both report the frame used, even if video advances during
+  processing. No screenshot file is written.
+- `refresh` requests a full update and waits for the next decoded frame.
+  Use it before `ocr` to wait for new video. A timeout returns an error
+  and leaves the session open.
+- `mouse` moves, clicks, drags or scrolls using the screenshot's pixel
+  coordinates. Check `canSendInput` before sending mouse or keyboard requests.
+- `quit` acknowledges the request and starts logout. Closing stdin also
+  ends the session. Wait for process exit to let logout finish.
+
+Request word positions with `{"op":"ocr","words":true}`. The reply includes
+`screenText` and a `words` array in reading order. Each entry has a one-based
+line number and a rectangle in original screenshot pixels. For example,
+
+```json
+{"text":"System","line":1,"x":18,"y":18,"width":53,"height":13}
+```
+
+The center of this word is at pixel (44, 24). Check the response's frame
+number when comparing OCR with a screenshot. The screen may change between
+requests.
+
+Use the original PNG dimensions, with (0, 0) at the top left. The agent
+rejects out-of-frame coordinates. The button defaults to `left` and can
+also be `middle` or `right`. Use `count: 2` for a double click. Wheel
+steps are positive for up and negative for down, up to 20 per request.
+
+```json
+{"op":"mouse","action":"move","x":320,"y":240}
+{"op":"mouse","action":"click","x":320,"y":240,"button":"left","count":2}
+{"op":"mouse","action":"drag","x":320,"y":240,"toX":500,"toY":300}
+{"op":"mouse","action":"scroll","x":320,"y":240,"steps":-3}
+```
+
+Each click and drag includes the button release. On BMCs in relative
+mouse mode, the first point establishes a reference and the guest cursor
+may differ from the requested position. Verify it with a screenshot.
+
+Set defaults with `--layout us --ocr-language eng`. Override either for one
+request without reconnecting. The `status` response includes the defaults
+and supported codes in `layouts` and `languages`.
+
+```json
+{"op":"type","layout":"ru","text":"Привет"}
+{"op":"ocr","language":"eng+rus"}
+```
+
+| Keyboard layout | Layout code | OCR language |
+|---|---|---|
+| US / UK | `us` / `gb` | `eng` |
+| German | `de` | `deu` |
+| French | `fr` | `fra` |
+| Italian | `it` | `ita` |
+| Dutch | `nl` | `nld` |
+| Polish | `pl` | `pol` |
+| Russian | `ru` | `rus` |
+| Spanish | `es` | `spa` |
+| Ukrainian | `ua` | `ukr` |
+
+Match the layout already active on the remote OS. This option maps text
+to physical keys and does not change the OS language or remap `key`
+shortcuts. The mappings follow standard PC layouts with Shift and AltGr.
+Dead-key sequences, IMEs and custom variants are unsupported.
+
+Replies contain `ok` and, on failure, `error`. Read stderr separately for
+connection diagnostics. Startup failures and dropped connections cause a
+nonzero exit without automatic reconnect. `--timeout` limits startup and
+each refresh, not session lifetime. Requests are limited to 64 KiB. Allow
+large response lines for PNG data and keep screen contents out of logs.
+
 ## Cross-compile Windows on Linux
 
 Install the native Linux build dependencies above plus
@@ -310,7 +460,9 @@ and Windows MinGW SDKs (for example with `aqtinstall`). Then:
 ```sh
 python3 scripts/setup_vcpkg.py
 bash scripts/build_windows_openssl.sh "$PWD/openssl-windows" /tmp/openssl-build
+bash scripts/build_ocr.sh "$PWD/build-ocr-windows" windows-x64
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DQATENTION_OCR_BUNDLE="$PWD/build-ocr-windows/bundle" \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake" \
   -DVCPKG_TARGET_TRIPLET=x64-mingw-qatention \
   -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$PWD/cmake/toolchains/mingw64.cmake" \

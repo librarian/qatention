@@ -120,9 +120,13 @@ for path in (contents / 'MacOS').iterdir():
     if path not in checked:
         raise RuntimeError(f'Unexpected non-executable in MacOS: {path}')
 seal = plistlib.loads((contents / '_CodeSignature/CodeResources').read_bytes())
-qt_seal = seal['files2'].get('Resources/qt.conf', {})
-if qt_seal.get('hash2') != hashlib.sha256((resources / 'qt.conf').read_bytes()).digest():
-    raise RuntimeError('Qt configuration missing from bundle resource seal or hash mismatch')
+if contents / 'MacOS/tesseract' not in checked:
+    raise RuntimeError('Missing signed OCR helper')
+for name in ('qt.conf', *(f'tessdata/{lang}.traineddata' for lang in
+              ('eng', 'deu', 'fra', 'ita', 'nld', 'pol', 'rus', 'spa', 'ukr'))):
+    entry = seal['files2'].get('Resources/' + name, {})
+    if entry.get('hash2') != hashlib.sha256((resources / name).read_bytes()).digest():
+        raise RuntimeError(f'{name} missing from bundle resource seal or hash mismatch')
 for binary in sorted(checked):
     verify(binary)
 for link in bundle.rglob('*'):

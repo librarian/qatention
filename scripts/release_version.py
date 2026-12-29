@@ -78,7 +78,7 @@ def matching_run(runs, sha, request):
     return run['id']
 
 
-def build(sha, request, timeout=4500):
+def build(sha, request, timeout=9000):
     marker(sha, request)
     repo = os.environ['GITHUB_REPOSITORY']
     for workflow in WORKFLOWS:

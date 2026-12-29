@@ -1,5 +1,8 @@
+#include "captureagent.h"
 #include "core/debuglog.h"
+#include "core/keyboard.h"
 #include "core/media.h"
+#include "core/ocr.h"
 #include "core/session.h"
 
 #include <QCommandLineParser>
@@ -10,7 +13,9 @@
 #include <QTimer>
 
 #include <csignal>
+#include <cstdio>
 #include <iostream>
+#include <memory>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #else
@@ -96,8 +101,56 @@ int main(int argc, char** argv)
         parser.addOption(
             QCommandLineOption(name, QString("Enable %1.").arg(name)));
     }
+    parser.addOption(QCommandLineOption(
+        "ocr",
+        "Print recognized screen text. Save a BMP only with --output."));
+    parser.addOption(QCommandLineOption(
+        "agent",
+        "Serve JSON lines on stdin/stdout over one live KVM session."));
+    parser.addOption(QCommandLineOption(
+        "ocr-language",
+        "OCR language codes, e.g. eng+rus.",
+        "codes",
+        "eng"));
+    parser.addOption(QCommandLineOption(
+        "layout",
+        "Default host layout for agent typing: " +
+            aten::keyboardLayouts().join(", "),
+        "code",
+        "us"));
     parser.process(app);
     try {
+        const bool ocr = parser.isSet("ocr");
+        const bool agentMode = parser.isSet("agent");
+        if (parser.isSet("layout") &&
+            (!agentMode ||
+             !aten::keyboardLayouts().contains(parser.value("layout"))))
+        {
+            throw aten::Error(
+                "--layout requires --agent and a supported layout code");
+        }
+        if (agentMode) {
+            if (ocr || parser.isSet("output") || parser.isSet("raw-output") ||
+                parser.isSet("mount-iso") ||
+                parser.isSet("check-native-decoder") ||
+                parser.isSet("replay-video"))
+            {
+                throw aten::Error(
+                    "--agent requires a live connection without one-shot "
+                    "output options");
+            }
+            // Keep the password reader from buffering subsequent JSON requests.
+            std::setvbuf(stdin, nullptr, _IONBF, 0);
+#ifdef SIGPIPE
+            std::signal(SIGPIPE, SIG_IGN);
+#endif
+        }
+        const bool saveImage = !agentMode && (!ocr || parser.isSet("output"));
+        if (ocr && (parser.isSet("mount-iso") || parser.isSet("replay-video") ||
+                    parser.isSet("check-native-decoder")))
+        {
+            throw aten::Error("--ocr requires a live screenshot");
+        }
         const bool raw = parser.isSet("raw-output");
         if (raw && (parser.isSet("mount-iso") || parser.isSet("replay-video") ||
                     parser.isSet("check-native-decoder")))
@@ -148,12 +201,13 @@ int main(int argc, char** argv)
                                    ? parser.value("output")
                                    : QDateTime::currentDateTimeUtc().toString(
                                          "'capture-'yyyyMMdd-HHmmss'.bmp'");
-        if (raw && QFileInfo(output).absoluteFilePath() ==
-                       QFileInfo(parser.value("raw-output")).absoluteFilePath())
+        if (saveImage && raw &&
+            QFileInfo(output).absoluteFilePath() ==
+                QFileInfo(parser.value("raw-output")).absoluteFilePath())
         {
             throw aten::Error("Screenshot and raw output paths must differ");
         }
-        if (!mount && QFile::exists(output)) {
+        if (saveImage && !mount && QFile::exists(output)) {
             throw aten::Error("Refusing to overwrite an existing screenshot");
         }
         if (raw && QFile::exists(parser.value("raw-output"))) {
@@ -176,7 +230,7 @@ int main(int argc, char** argv)
         aten::DebugLog log(
             QFileInfo(output).absolutePath() + "/" +
             QFileInfo(output).completeBaseName() + ".log");
-        log.setEnabled(true);
+        log.setEnabled(saveImage);
         QObject::connect(
             &session,
             &aten::Session::diagnostic,
@@ -223,24 +277,38 @@ int main(int argc, char** argv)
             &aten::Session::logoutsFinished,
             &app,
             exitWhenClean);
+        std::unique_ptr<CaptureAgent> agent;
         auto finish = [&](int result)
         {
             if (finishing) {
                 return;
             }
             finishing = true;
+            if (agent) {
+                agent->stop();
+            }
             exitCode = result;
             QTimer::singleShot(
                 0,
                 &app,
                 [&]
                 {
-                    media.unmount();
+                    if (mount) {
+                        media.unmount();
+                    }
                     session.close();
                     shutdownStarted = true;
                     exitWhenClean();
                 });
         };
+        if (agentMode) {
+            agent = std::make_unique<CaptureAgent>(
+                session,
+                seconds * 1000,
+                finish,
+                parser.value("ocr-language"),
+                parser.value("layout"));
+        }
         auto attach = [&]
         {
             if (endpoint.host.isEmpty() && session.webMedia()) {
@@ -311,33 +379,42 @@ int main(int argc, char** argv)
                     }
                     attach();
                 } else if (
-                    !session.busy() && session.status() != "Disconnected") {
+                    !session.busy() && (session.status() != "Disconnected" ||
+                                        (agent && agent->ready())))
+                {
                     std::cerr << session.status().toStdString() << "\n";
                     finish(1);
                 }
             });
-        QImage standby;
+        QImage standby, ocrFrame;
         auto saveScreenshot = [&](const QImage& frame)
         {
             if (finishing) {
                 return;
             }
-            QFile screenshot(output);
-            if (!screenshot.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
-                !frame.save(&screenshot, "BMP") || !screenshot.flush())
-            {
-                std::cerr << "Cannot save screenshot\n";
-                finish(1);
-            } else {
-                std::cout << "Saved " << output.toStdString() << "\n";
-                if (raw && !rawSaved) {
-                    std::cerr << "No ATEN ASPEED packet available for "
-                                 "--raw-output\n";
+            if (saveImage) {
+                QFile screenshot(output);
+                if (!screenshot.open(
+                        QIODevice::WriteOnly | QIODevice::NewOnly) ||
+                    !frame.save(&screenshot, "BMP") || !screenshot.flush())
+                {
+                    std::cerr << "Cannot save screenshot\n";
                     finish(1);
-                } else {
-                    finish(0);
+                    return;
                 }
+                (ocr ? std::cerr : std::cout)
+                    << "Saved " << output.toStdString() << "\n";
             }
+            if (raw && !rawSaved) {
+                std::cerr
+                    << "No ATEN ASPEED packet available for --raw-output\n";
+                finish(1);
+                return;
+            }
+            if (ocr) {
+                ocrFrame = frame;
+            }
+            finish(0);
         };
         QObject::connect(
             &session,
@@ -345,7 +422,7 @@ int main(int argc, char** argv)
             &app,
             [&](const QImage& frame, bool provisional)
             {
-                if (mount || finishing) {
+                if (agentMode || mount || finishing) {
                     return;
                 }
                 if (!provisional) {
@@ -392,7 +469,7 @@ int main(int argc, char** argv)
             [&]
             {
                 if (interrupted) {
-                    finish(mounted ? 0 : 1);
+                    finish(mounted || agentMode ? 0 : 1);
                 }
             });
         signalPoll.start();
@@ -402,6 +479,9 @@ int main(int argc, char** argv)
             [&]
             {
                 if (finishing) {
+                    return;
+                }
+                if (agent && agent->ready()) {
                     return;
                 }
                 if (!standby.isNull()) {
@@ -427,6 +507,15 @@ int main(int argc, char** argv)
         const int result = app.exec();
         media.disconnect(&app);
         session.disconnect(&app);
+        if (ocr && result == 0) {
+            const auto recognized =
+                aten::recognizeScreen(ocrFrame, parser.value("ocr-language"));
+            if (!recognized.error.isEmpty()) {
+                std::cerr << recognized.error.toStdString() << "\n";
+                return 1;
+            }
+            std::cout << recognized.text.toStdString() << "\n";
+        }
         return result;
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";

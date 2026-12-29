@@ -102,13 +102,34 @@ if(ANDROID OR QATENTION_MOBILE)
     return()
 endif()
 
-qt_add_executable(qatention-capture src/capture.cpp)
-target_link_libraries(qatention-capture PRIVATE qatention_core)
+target_sources(qatention_core PRIVATE src/core/ocr.cpp src/core/ocr.h src/core/keyboard.cpp src/core/keyboard.h)
+set(QATENTION_OCR_BUNDLE "" CACHE PATH "Native Tesseract bundle produced by scripts/build_ocr.sh")
+if(QATENTION_OCR_BUNDLE)
+    set(ocr_engine "tesseract${CMAKE_EXECUTABLE_SUFFIX}")
+    configure_file("${QATENTION_OCR_BUNDLE}/${ocr_engine}" "${CMAKE_BINARY_DIR}/${ocr_engine}" COPYONLY)
+    foreach(lang eng deu fra ita nld pol rus spa ukr)
+        configure_file("${QATENTION_OCR_BUNDLE}/tessdata/${lang}.traineddata"
+            "${CMAKE_BINARY_DIR}/tessdata/${lang}.traineddata" COPYONLY)
+    endforeach()
+    if(APPLE)
+        set(ocr_bin qatention.app/Contents/MacOS)
+        set(ocr_data qatention.app/Contents/Resources/tessdata)
+    else()
+        set(ocr_bin "${CMAKE_INSTALL_BINDIR}")
+        set(ocr_data "${CMAKE_INSTALL_BINDIR}/tessdata")
+    endif()
+    install(PROGRAMS "${QATENTION_OCR_BUNDLE}/${ocr_engine}" DESTINATION "${ocr_bin}")
+    install(DIRECTORY "${QATENTION_OCR_BUNDLE}/tessdata/" DESTINATION "${ocr_data}" FILES_MATCHING PATTERN "*.traineddata")
+    install(DIRECTORY "${QATENTION_OCR_BUNDLE}/licenses/" DESTINATION licenses)
+endif()
+qt_add_executable(qatention-capture src/capture.cpp src/captureagent.cpp src/captureagent.h)
+target_link_libraries(qatention-capture PRIVATE qatention_core Qt6::Concurrent)
 install(TARGETS qatention-capture RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(desktop_sources
     src/ui/console.cpp src/ui/console.h
     src/ui/mainwindow.cpp src/ui/mainwindow.h
+    src/ui/textoverlay.cpp src/ui/textoverlay.h
     src/ui/clientselector.cpp src/ui/clientselector.h)
 qt_add_executable(qatention src/main.cpp ${desktop_sources})
 target_link_libraries(qatention PRIVATE qatention_core Qt6::Widgets)
@@ -185,9 +206,10 @@ if(BUILD_TESTING)
         if(QATENTION_QEMU_TEST)
             find_program(QEMU_SYSTEM_X86_64 qemu-system-x86_64 REQUIRED)
             find_program(NASM nasm REQUIRED)
+            add_dependencies(qatention-hardware-check qatention-capture)
             add_test(NAME qemu_console COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/qemu_console.py $<TARGET_FILE:qatention-hardware-check>
-                ${QEMU_SYSTEM_X86_64} ${NASM})
+                ${QEMU_SYSTEM_X86_64} ${NASM} $<TARGET_FILE:qatention-capture>)
             set_tests_properties(qemu_console PROPERTIES TIMEOUT 45)
         endif()
         add_test(NAME capture_shutdown COMMAND ${Python3_EXECUTABLE}

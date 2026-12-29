@@ -103,3 +103,13 @@ patches and regression tests.
 - [b3b5659](https://github.com/librarian/qatention/commit/b3b56599cc964d486f53c7e7109a31e6290f2a4b)
   adapts the legacy iKVM client certificate fallback, virtual media identity
   selection and TLS test fixture from [#17](https://github.com/librarian/qatention/issues/17).
+
+## Desktop OCR
+
+- [Tesseract 5.5.3](https://github.com/tesseract-ocr/tesseract/tree/5.5.3)
+  and the [fast language models](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd)
+  are distributed under Apache-2.0. The MinGW cross-build adjusts the case
+  of the Winsock import library name in the build configuration.
+- [Leptonica 1.87.0](https://github.com/DanBloomberg/leptonica/tree/1.87.0)
+  is statically linked into the helper. Its BSD-style license and the two
+  Apache licenses are included in the desktop archive's `licenses` directory.

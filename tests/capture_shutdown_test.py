@@ -1,5 +1,7 @@
 """CLI must finish web logout after capture and after virtual-media detachment."""
+import base64
 import contextlib
+import json
 import http.server
 import os
 from pathlib import Path
@@ -9,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 
-EXECUTABLE = sys.argv[1]
+EXECUTABLE = str(Path(sys.argv[1]).resolve())
 
 
 def read_exact(connection, length):
@@ -52,6 +56,24 @@ class ConsolePeer(socketserver.BaseRequestHandler):
             payload = bytes.fromhex('000001bc0000205300000000') if self.server.aspeed else b'\x01' + bytes(17)
             struct.pack_into('>I', rectangle, 20, len(payload))
             self.request.sendall(rectangle + payload)
+            if self.server.agent:
+                # The agent explicitly requests one more non-incremental frame.
+                while True:
+                    message = read_exact(self.request, 10)
+                    if message == expected[-10:]:
+                        self.request.sendall(rectangle + payload)
+                        break
+                while True:
+                    kind = read_exact(self.request, 1)[0]
+                    if kind == 4:
+                        self.server.keys.append(bytes([kind]) + read_exact(self.request, 17))
+                    elif kind == 5:
+                        self.server.pointers.append(bytes([kind]) + read_exact(self.request, 17))
+                    elif kind in (3, 0x15, 0x37):
+                        read_exact(self.request, {3: 9, 0x15: 8, 0x37: 0}[kind])
+                    else:
+                        self.server.error = f'unexpected agent packet {kind}'
+                        return
             while self.request.recv(4096):
                 pass
         except (EOFError, OSError):
@@ -97,14 +119,33 @@ def running(server):
         thread.join()
 
 
+@contextlib.contextmanager
+def mock_ocr():
+    with tempfile.TemporaryDirectory() as work:
+        engine = Path(work) / 'tesseract'
+        engine.write_text(f"""#!{sys.executable}
+import sys
+assert sys.argv[1:3] == ['stdin', 'stdout']
+assert sys.stdin.buffer.read().startswith(b'P5')
+print('Boot menu')
+print('Press Enter')
+""")
+        engine.chmod(0o700)
+        with patch.dict(os.environ, PATH=work):
+            yield
+
+
 class ShutdownTests(unittest.TestCase):
-    def exercise(self, mount, raw=False, aspeed=False):
+    def exercise(self, mount, raw=False, aspeed=False, ocr=False, agent=False):
         routes = []
         logout_after_detach = []
         with running(Server(('127.0.0.1', 0), ConsolePeer)) as console, \
                 running(Server(('127.0.0.1', 0), MediaPeer)) as media:
             media.detached = False
             console.aspeed = aspeed
+            console.agent = agent
+            console.keys = []
+            console.pointers = []
             console.error = None
 
             class WebPeer(http.server.BaseHTTPRequestHandler):
@@ -139,7 +180,32 @@ class ShutdownTests(unittest.TestCase):
             with running(http.server.ThreadingHTTPServer(('127.0.0.1', 0), WebPeer)) as web, \
                     tempfile.TemporaryDirectory() as work:
                 args = [EXECUTABLE, '--http', '--host', '127.0.0.1', '--user', 'fixture',
-                        '--web-port', str(web.server_port), '--output', str(Path(work) / 'screen.bmp')]
+                        '--web-port', str(web.server_port)]
+                if agent:
+                    self.check_agent(args, work, agent == 'quit')
+                    if agent == 'quit':
+                        expected = []
+                        # F11, Ctrl+Alt+Del, then A! and Enter. Reject the
+                        # unsupported text in full, including its ASCII prefix.
+                        for chord in [(0x44,), (0xe0, 0xe2, 0x4c), (0xe1, 4), (0xe1, 0x1e), (0x28,),
+                                      (0xe1, 0x14), (0x1d,), (0xe6, 0x14)]:
+                            for down, keys in [(1, chord), (0, reversed(chord))]:
+                                expected.extend(struct.pack('>BxB2xI9x', 4, down, k) for k in keys)
+                        self.assertEqual(console.keys, expected)
+                        # Move, right double click, middle drag and two down wheel ticks.
+                        # Invalid requests must send nothing, even a preliminary move.
+                        pointers = [(0, 1, 0), (0, 0, 1), (4, 0, 1), (0, 0, 1),
+                                    (4, 0, 1), (0, 0, 1), (0, 0, 0), (2, 0, 0),
+                                    (2, 1, 1), (0, 1, 1), (0, 1, 0), (16, 1, 0),
+                                    (0, 1, 0), (16, 1, 0), (0, 1, 0)]
+                        self.assertEqual(console.pointers,
+                                         [struct.pack('>BxBHH11x', 5, *step) for step in pointers])
+                        self.assertIsNone(console.error)
+                    self.assertEqual(routes.count('/cgi/login.cgi'), 1)
+                    self.assertEqual(routes.count('/cgi/logout.cgi'), 1)
+                    self.assertFalse(list(Path(work).iterdir()))
+                    return
+                args += ['--ocr'] if ocr else ['--output', str(Path(work) / 'screen.bmp')]
                 packet = Path(work) / 'capture.raw'
                 if raw:
                     args += ['--raw-output', str(packet)]
@@ -148,7 +214,11 @@ class ShutdownTests(unittest.TestCase):
                     image.write_bytes(bytes(2048))
                     args += ['--mount-iso', str(image), '--timeout', '1']
                 result = subprocess.run(args, input='fixture\n', text=True, capture_output=True,
-                                        timeout=10, env=os.environ.copy())
+                                        timeout=10, env=os.environ.copy(), cwd=work)
+                if ocr:
+                    expected = '\n' if Path(EXECUTABLE).with_name('tesseract').exists() else 'Boot menu\nPress Enter\n'
+                    self.assertEqual(result.stdout, expected, result.stderr)
+                    self.assertFalse(list(Path(work).glob('*.bmp')))
                 self.assertIsNone(console.error)
                 self.assertEqual(result.returncode, int(raw and not aspeed), result.stderr)
                 if raw:
@@ -162,6 +232,76 @@ class ShutdownTests(unittest.TestCase):
                 if mount:
                     self.assertTrue(media.detached)
                     self.assertEqual(logout_after_detach, [True])
+
+    def check_agent(self, args, work, quit_request):
+        with subprocess.Popen([*args, '--agent', '--timeout', '1'], cwd=work,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as process:
+            try:
+                # The password and first request may arrive in the same write.
+                process.stdin.write('fixture\n{"id":1,"op":"status"}\n')
+                process.stdin.flush()
+                ready = json.loads(process.stdout.readline())
+                self.assertEqual(ready['event'], 'ready')
+                status = json.loads(process.stdout.readline())
+                self.assertEqual((status['id'], status['frame']), (1, 1))
+                if not quit_request:
+                    process.communicate(timeout=5)
+                    self.assertEqual(process.returncode, 0)
+                    return
+                time.sleep(1.1)  # --timeout must not end an established session.
+                self.assertTrue(status['canSendInput'])
+                self.assertIn('ru', status['layouts'])
+                self.assertIn('rus', status['languages'])
+                commands = [{'op': op} for op in ('ocr', 'refresh', 'screenshot', 'invalid', 'ocr')]
+                commands += [{'op': 'key', 'key': 'F11'},
+                             {'op': 'key', 'key': 'Ctrl+Alt+Delete'},
+                             {'op': 'key', 'key': 'bogus'},
+                             {'op': 'type', 'text': 'abcλ'},
+                             {'op': 'type', 'text': 'A!\r\n'},
+                             {'op': 'type', 'layout': 'ru', 'text': 'Й'},
+                             {'op': 'type', 'layout': 'de', 'text': 'y@'},
+                             {'op': 'type', 'layout': 'unknown', 'text': 'a'},
+                             {'op': 'ocr', 'language': 'eng+rus'},
+                             {'op': 'ocr', 'language': 'unknown'},
+                             {'op': 'mouse', 'action': 'move', 'x': 1, 'y': 0},
+                             {'op': 'mouse', 'action': 'click', 'button': 'right',
+                              'x': 0, 'y': 1, 'count': 2},
+                             {'op': 'mouse', 'action': 'drag', 'button': 'middle',
+                              'x': 0, 'y': 0, 'toX': 1, 'toY': 1},
+                             {'op': 'mouse', 'action': 'scroll', 'x': 1, 'y': 0, 'steps': -2},
+                             {'op': 'mouse', 'action': 'click', 'x': 2, 'y': 0},
+                             {'op': 'mouse', 'action': 'drag', 'x': 0, 'y': 1, 'toX': 1},
+                             {'op': 'mouse', 'action': 'click', 'x': 1, 'y': 0, 'button': 'bad'},
+                             {'op': 'quit'}]
+                data = ''.join(json.dumps(dict(command, id=n)) + '\n'
+                               for n, command in enumerate(commands))
+                stdout, stderr = process.communicate(data, timeout=8)
+                self.assertEqual(process.returncode, 0, stderr)
+                replies = [json.loads(line) for line in stdout.splitlines()]
+                self.assertEqual([r['id'] for r in replies], list(range(len(commands))))
+                self.assertEqual([r['id'] for r in replies if not r['ok']], [3, 7, 8, 12, 14, 19, 20, 21], replies)
+                self.assertEqual(replies[9]['typed'], 3)
+                self.assertIn('screenText', replies[0])
+                self.assertEqual(replies[1]['frame'], 2)
+                self.assertTrue(base64.b64decode(replies[2]['pngBase64']).startswith(b'\x89PNG'))
+                self.assertEqual(replies[4]['frame'], 2)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+    @unittest.skipIf(os.name == 'nt', 'mock OCR uses a shebang')
+    def test_agent(self):
+        with mock_ocr():
+            self.exercise(False, agent='quit')
+
+    def test_agent_eof(self):
+        self.exercise(False, agent='eof')
+
+    @unittest.skipIf(os.name == 'nt', 'mock OCR uses a shebang')
+    def test_ocr_only(self):
+        with mock_ocr():
+            self.exercise(False, ocr=True)
 
     def test_capture_logs_out(self):
         self.exercise(False)

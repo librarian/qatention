@@ -1,7 +1,9 @@
+#include "core/ocr.h"
 #include "mockconsole.h"
 #include "ui/clientselector.h"
 #include "ui/mainwindow.h"
 
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QFile>
@@ -9,6 +11,8 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -267,6 +271,125 @@ private slots:
         QTest::addColumn<int>("mode");
         QTest::newRow("server-default") << 0;
         QTest::newRow("explicit-444") << 444;
+    }
+
+    void wordSelection()
+    {
+        aten::ScreenText result;
+        result.words = {{{}, "Boot", 1}, {{}, "menu", 1}, {{}, "Enter", 2}};
+        QCOMPARE(result.selection(0, 1), "Boot menu");
+        QCOMPARE(result.selection(2, 0), "Boot menu\nEnter");
+        QVERIFY(result.selection(-1, 0).isEmpty());
+    }
+
+    void copyScreenText()
+    {
+        if (QStandardPaths::findExecutable(
+                "tesseract",
+                {QCoreApplication::applicationDirPath()})
+                .isEmpty() &&
+            QStandardPaths::findExecutable("tesseract").isEmpty())
+        {
+            QSKIP("Optional Tesseract executable unavailable");
+        }
+        QTemporaryDir dir;
+        aten::Profiles profiles(dir.filePath("profiles.json"));
+        aten::DebugLog log(dir.filePath("log"));
+        MainWindow window(&profiles, &log, true);
+        window.show();
+        auto* console = window.findChild<Console*>();
+        QVERIFY(console);
+        MockConsole server;
+        server.connectSession(*console->session(), 0);
+        QImage frame(640, 120, QImage::Format_RGB32);
+        frame.fill(Qt::black);
+        QPainter painter(&frame);
+        painter.setPen(Qt::white);
+        QFont font;
+        font.setPixelSize(22);
+        painter.setFont(font);
+        painter.drawText(20, 50, "System ready");
+        painter.end();
+        console->session()->frameReady(frame);
+        QAction* action = nullptr;
+        for (auto* item: window.findChildren<QAction*>()) {
+            if (item->text() == "Copy screen text…") {
+                action = item;
+            }
+        }
+        QVERIFY(action && action->isEnabled());
+        QApplication::clipboard()->setText("unchanged");
+        QTimer::singleShot(
+            0,
+            &window,
+            [&]
+            {
+                auto* dialog =
+                    qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                QTimer::singleShot(8000, dialog, &QDialog::reject);
+                console->session()->clearFrame();
+                auto* text = dialog->findChild<QPlainTextEdit*>();
+                QVERIFY(text);
+                QTRY_COMPARE(text->toPlainText(), "System ready");
+                QCOMPARE(QApplication::clipboard()->text(), "unchanged");
+                for (auto* button: dialog->findChildren<QPushButton*>()) {
+                    if (button->text() == "Copy all") {
+                        button->click();
+                        return;
+                    }
+                }
+                QFAIL("Missing copy button");
+            });
+        action->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), "System ready");
+
+        // Select directly on the snapshot after a resize and a live frame
+        // change.
+        console->session()->frameReady(frame);
+        QAction* select = nullptr;
+        for (auto* item: window.findChildren<QAction*>()) {
+            if (item->text() == "Select text on screen") {
+                select = item;
+            }
+        }
+        QVERIFY(select && select->isEnabled());
+        select->trigger();
+        auto* overlay = window.findChild<QWidget*>("textOverlay");
+        QVERIFY(overlay && overlay->isVisible());
+        QVERIFY(!console->isEnabled());
+        console->session()->clearFrame();
+        window.resize(900, 600);
+        auto* status = overlay->findChild<QLabel*>();
+        QVERIFY(status);
+        QTRY_VERIFY(status->text().startsWith("Frozen frame"));
+        auto point = [&](int x)
+        {
+            const auto scale = qreal(overlay->width()) / frame.width();
+            const auto center = status->parentWidget()->y() / 2;
+            return QPoint(qRound(x * scale), center - qRound(17 * scale));
+        };
+        QTest::mouseClick(overlay, Qt::LeftButton, Qt::NoModifier, point(35));
+        QTest::keySequence(overlay, QKeySequence::Copy);
+        QCOMPARE(QApplication::clipboard()->text(), "System");
+        QTest::keySequence(overlay, QKeySequence::SelectAll);
+        QTest::keySequence(overlay, QKeySequence::Copy);
+        QCOMPARE(QApplication::clipboard()->text(), "System ready");
+        QApplication::clipboard()->clear();
+        QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, point(35));
+        QTest::mouseMove(overlay, point(120));
+        QTest::mouseRelease(
+            overlay,
+            Qt::LeftButton,
+            Qt::NoModifier,
+            point(120));
+        QTest::keySequence(overlay, QKeySequence::Copy);
+        QCOMPARE(QApplication::clipboard()->text(), "System ready");
+        QTest::keyClick(overlay, Qt::Key_Escape);
+        QVERIFY(console->isEnabled());
+        QTest::keyClick(console, Qt::Key_F11);
+        server.compareInput(
+            aten::keyEvent(0x44, true) + aten::keyEvent(0x44, false));
     }
 
     void consoleStartup()

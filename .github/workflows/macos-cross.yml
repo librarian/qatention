@@ -103,8 +103,10 @@ jobs:
           done
           triplet=x64-osx-qatention
           if [[ '${{ matrix.arch }}' == arm64 ]]; then triplet=arm64-osx-qatention; fi
+          bash scripts/build_ocr.sh "$RUNNER_TEMP/ocr" '${{ matrix.arch }}'
           cmake -S . -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            "-DQATENTION_OCR_BUNDLE=$RUNNER_TEMP/ocr/bundle" \
             -DVCPKG_TARGET_TRIPLET="$triplet" \
             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$PWD/cmake/toolchains/osxcross.cmake" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \

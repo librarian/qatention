@@ -1601,7 +1601,7 @@ void Session::refresh()
 
 void Session::key(quint32 usage, bool down)
 {
-    if (!connected() || !controlling || !usage) {
+    if (!canSendInput() || !usage) {
         ++rejectedInput;
         return;
     }
@@ -1620,7 +1620,7 @@ void Session::key(quint32 usage, bool down)
 
 void Session::pointer(int x, int y, int mask)
 {
-    if (!connected() || !controlling) {
+    if (!canSendInput()) {
         ++rejectedInput;
         return;
     }

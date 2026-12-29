@@ -1,6 +1,9 @@
 #include "mainwindow.h"
 
 #include "clientselector.h"
+#include "core/keyboard.h"
+#include "core/ocr.h"
+#include "textoverlay.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -15,11 +18,14 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
@@ -575,6 +581,47 @@ void MainWindow::makeMenus()
             }
         },
         true);
+    auto choices = [this, keys](
+                       const QString& title,
+                       const QString& setting,
+                       const QStringList& codes,
+                       QString& selected)
+    {
+        auto* menu = keys->addMenu(title);
+        auto* group = new QActionGroup(menu);
+        const auto saved = settings.value(setting).toString();
+        if (!smoke && codes.contains(saved)) {
+            selected = saved;
+        }
+        for (const auto& code: codes) {
+            const auto name =
+                setting == "pasteLayout"
+                    ? QLocale::territoryToString(
+                          QLocale::codeToTerritory(code.toUpper()))
+                    : QLocale::languageToString(QLocale::codeToLanguage(code));
+            auto* action = menu->addAction(name + " (" + code + ")");
+            group->addAction(action);
+            action->setCheckable(true);
+            action->setChecked(code == selected);
+            connect(
+                action,
+                &QAction::triggered,
+                this,
+                [this, setting, code, &selected]
+                {
+                    selected = code;
+                    if (!smoke) {
+                        settings.setValue(setting, code);
+                    }
+                });
+        }
+    };
+    choices(
+        "Paste keyboard layout",
+        "pasteLayout",
+        aten::keyboardLayouts(),
+        pasteLayout);
+    choices("OCR language", "ocrLanguage", aten::ocrLanguages(), ocrLanguage);
     action(keys, "Paste clipboard to host…", [this] { paste(); }, true);
     auto* send = keys->addMenu("Send keys");
     const QList<QPair<QString, QList<quint32>>> combos = {
@@ -630,6 +677,17 @@ void MainWindow::makeMenus()
         },
         true);
     keys->addSeparator();
+    action(
+        keys,
+        "Select text on screen",
+        [this]
+        {
+            if (auto* tab = current()) {
+                selectScreenText(tab->scroll, tab->console, ocrLanguage);
+            }
+        },
+        true);
+    action(keys, "Copy screen text…", [this] { copyScreenText(); }, true);
     action(keys, "Screenshot…", [this] { screenshot(); }, true);
     atenActions.append(action(
         keys,
@@ -1272,8 +1330,7 @@ void MainWindow::paste()
     }
     int skipped = 0;
     for (auto c: text) {
-        bool shift = false;
-        if (c != '\r' && !Console::characterUsage(c, shift)) {
+        if (c != '\r' && aten::characterKeys(c, pasteLayout).isEmpty()) {
             ++skipped;
         }
     }
@@ -1282,14 +1339,73 @@ void MainWindow::paste()
             this,
             "Paste to host",
             QString(
-                "Type clipboard text using the host's US keyboard "
+                "Type clipboard text using the host's %2 keyboard "
                 "layout?\n%1 unsupported characters will be skipped.")
-                .arg(skipped)) != QMessageBox::Yes)
+                .arg(skipped)
+                .arg(pasteLayout)) != QMessageBox::Yes)
     {
         return;
     }
     t->console->setFocus();
-    t->console->paste(text);
+    t->console->paste(text, pasteLayout);
+}
+
+void MainWindow::copyScreenText()
+{
+    if (!current()) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle("Copy screen text — " + current()->name);
+    dialog.resize(720, 440);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* status = new QLabel("Reading console snapshot…");
+    auto* preview = new QPlainTextEdit;
+    preview->setReadOnly(true);
+    preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* copy = buttons->addButton("Copy all", QDialogButtonBox::ActionRole);
+    copy->setEnabled(false);
+    layout->addWidget(status);
+    layout->addWidget(preview);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(
+        copy,
+        &QPushButton::clicked,
+        &dialog,
+        [&]
+        {
+            QApplication::clipboard()->setText(preview->toPlainText());
+            dialog.accept();
+        });
+    QFutureWatcher<aten::ScreenText> watcher;
+    connect(
+        &watcher,
+        &QFutureWatcher<aten::ScreenText>::finished,
+        &dialog,
+        [&]
+        {
+            const auto result = watcher.result();
+            if (!result.error.isEmpty()) {
+                status->setText(result.error);
+            } else if (result.text.isEmpty()) {
+                status->setText("No text detected.");
+            } else {
+                status->setText(
+                    "Select text to copy or copy all. Check for recognition "
+                    "errors.");
+                preview->setPlainText(result.text);
+                copy->setEnabled(true);
+            }
+        });
+    watcher.setFuture(
+        aten::recognizeScreenAsync(
+            current()->console->snapshot(),
+            false,
+            ocrLanguage));
+    dialog.exec();
 }
 
 void MainWindow::screenshot()
