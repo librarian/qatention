@@ -19,6 +19,8 @@ import (
 //go:embed payload.zip
 var payload []byte
 
+var entry = "qatention"
+
 func unpack(root string) error {
 	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
@@ -52,13 +54,13 @@ func extractFile(f *zip.File, path string) error {
 	}
 	defer src.Close()
 	if f.Mode()&os.ModeSymlink != 0 {
-		// The Linux package has same-directory SONAME links.
+		// Allow framework links within a subtree, never traversal out of it.
 		link, err := io.ReadAll(src)
 		if err != nil {
 			return err
 		}
 		target := string(link)
-		if !filepath.IsLocal(target) || filepath.Base(target) != target || target == "." {
+		if !filepath.IsLocal(target) || filepath.Clean(target) != target || target == "." {
 			return fmt.Errorf("invalid link %q", target)
 		}
 		return os.Symlink(target, path)
@@ -93,15 +95,18 @@ func run(args []string) error {
 	if err := unpack(root); err != nil {
 		return err
 	}
-	name := "qatention"
-	if len(args) > 0 && args[0] == "--capture" {
-		name += "-capture"
+	name := entry
+	dir := "bin"
+	if name == "qatention" && len(args) > 0 && args[0] == "--capture" {
+		name = "qatention-cli"
 		args = args[1:]
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "darwin" {
+		dir = "qatention.app/Contents/MacOS"
+	} else if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	cmd := exec.Command(filepath.Join(root, "bin", name), args...)
+	cmd := exec.Command(filepath.Join(root, dir, name), args...)
 	cmd.Env = append(os.Environ(), "QATENTION_PORTABLE_DIR="+filepath.Dir(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	signals := make(chan os.Signal, 1)

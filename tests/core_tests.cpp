@@ -1723,7 +1723,7 @@ private slots:
         const auto output = tmp.filePath("capture.bmp");
         QProcess capture;
         capture.start(
-            QCoreApplication::applicationDirPath() + "/qatention-capture",
+            QCoreApplication::applicationDirPath() + "/qatention-cli",
             {"--host",
              "127.0.0.1",
              "--web-port",

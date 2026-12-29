@@ -86,7 +86,7 @@ controlling session can read the host power state and use the Power menu for
 power on, immediate off, hard reset, and orderly shutdown. Use **Storage >
 Mount ISO…** to stream a local ISO as a read-only virtual CD-ROM over the same
 trusted HTTPS origin. The BMC must offer a virtual CD drive. The existing
-`qatention-capture --mount-iso` command also supports this path.
+`qatention-cli --mount-iso` command also supports this path.
 
 ## Build
 
@@ -128,7 +128,7 @@ The Linux build targets the CI distribution's ABI and needs system graphics
 and input libraries including libxkbcommon, X11/XCB, OpenGL/EGL and fontconfig.
 It also requires OpenSSL 3 for TLS.
 
-Both executables contain the desktop app, capture CLI, Qt runtime and plugins,
+Both executables contain the desktop app, qatention-cli, Qt runtime and plugins,
 OCR models, helper programs and licenses. The launcher extracts them into
 a fresh temporary directory for each session and removes it on normal exit.
 On Linux, set `TMPDIR` to an executable filesystem if /tmp is mounted noexec.
@@ -337,16 +337,27 @@ argument from the desktop workflows.
 
 ## Diagnostic CLI
 
-For the examples below, replace `qatention-capture` with
-`./qatention-linux-x64 --capture` or `.\qatention-windows-x64.exe --capture`
-when using the single-file download.
+Download the standalone CLI for your platform. It includes the OCR engine,
+language models and runtime libraries. No separate viewer install is needed.
+
+| Platform | Download |
+| --- | --- |
+| Windows x64 | `qatention-cli-windows-x64.exe` |
+| Linux x64 | `qatention-cli-linux-x64` |
+| macOS Apple Silicon | `qatention-cli-macos-arm64` |
+| macOS Intel | `qatention-cli-macos-x86_64` |
+
+On Linux and macOS, make the file executable with `chmod +x`. Rename it to
+`qatention-cli` (Windows: `qatention-cli.exe`) on your PATH or use the downloaded
+filename in the examples. The Windows and Linux viewers also retain `--capture`.
+
 Passwords are prompted without terminal echo.
 
-    qatention-capture --host bmc.example --user ADMIN --output console.bmp
-    qatention-capture --host bmc.example --user ADMIN --ocr
-    qatention-capture --host bmc.example --user ADMIN --mount-iso installer.iso --timeout 600
-    qatention-capture --check-native-decoder
-    qatention-capture --help
+    qatention-cli --host bmc.example --user ADMIN --output console.bmp
+    qatention-cli --host bmc.example --user ADMIN --ocr
+    qatention-cli --host bmc.example --user ADMIN --mount-iso installer.iso --timeout 600
+    qatention-cli --check-native-decoder
+    qatention-cli --help
 
 Use `--ocr-language rus` or `--ocr-language eng+rus` with `--ocr` on either CLI.
 With `--ocr`, stdout contains only recognized UTF-8 text. An empty line
@@ -368,7 +379,7 @@ latest one when that wait or `--timeout` expires, whichever comes first.
 
 Start one child process per console with stdin and stdout pipes. For example,
 
-    qatention-capture --agent --host bmc.example --user ADMIN --verify-cert
+    qatention-cli --agent --host bmc.example --user ADMIN --verify-cert
 
 Write the password followed by a newline to stdin (omit it with `--jnlp`).
 Read the first JSON line from stdout and wait for `"event":"ready"` before
@@ -518,7 +529,7 @@ It builds separate arm64 (Apple Silicon) and x86_64 (Intel) ZIPs on Ubuntu.
 Extract and open qatention.app. The bundles have ad-hoc code signatures, without
 Developer ID signing or notarization. macOS may require Privacy & Security >
 Open Anyway after the first launch attempt. The ZIP includes MACOS-TESTING.txt.
-The CLI is inside qatention.app/Contents/MacOS/qatention-capture.
+The CLI is inside qatention.app/Contents/MacOS/qatention-cli.
 
 CI checks architectures, bundled library dependencies, signature code-page hashes and symlinks;
 it cannot run the macOS application. Login, TLS, video, input and media need testing
@@ -548,7 +559,7 @@ full-frame cadence is retained (use Every 5 seconds to investigate incrementals)
 Replay a recording without connecting to a BMC:
 
 ```sh
-qatention-capture --replay-video tab-1.jsonl --output last-frame.png
+qatention-cli --replay-video tab-1.jsonl --output last-frame.png
 ```
 
 The report compares live and replayed image hashes. Matching hashes establish
@@ -697,7 +708,7 @@ Prerelease suffixes are retained in application/Android versions; macOS bundle
 metadata uses the numeric part. The version already inside a published binary
 is never changed by editing a release tag.
 
-Once all four workflows pass, preparation downloads their five artifacts,
+Once all four workflows pass, preparation downloads their nine artifacts,
 verifies their original SHA256 digests, and creates a **draft** with
 `SHA256SUMS` and `release-source.json` recording provenance. Tags with a
 suffix are marked prerelease; plain `vX.Y.Z` tags are not. Review and publish

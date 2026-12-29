@@ -32,6 +32,6 @@ timeout -s INT -k 15s 15m python3 -Bu "$kit/qatention/supermicro.py" \
 if [[ $board != X11 && ${QATENTION_TEST_AGENT:-0} == 1 ]]; then
     PYTHONPATH="$kit/qatention" timeout -s INT -k 15s 12m python3 -Bu \
         "$(dirname "$0")/../tests/vendor_agent.py" "$kit/bin" "$board" "$archive" \
-        --capture "$clients/qatention/qatention-capture" \
+        --capture "$clients/qatention/qatention-cli" \
         --kernel "$kernel" --busybox "$busybox" --release "$release"
 fi

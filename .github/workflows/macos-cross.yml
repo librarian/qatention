@@ -139,3 +139,15 @@ jobs:
           path: qatention-macos-${{ matrix.arch }}.zip
           archive: false
           if-no-files-found: error
+      - name: Build and verify standalone CLI
+        run: |
+          bash scripts/build_portable.sh dist macos-${{ matrix.arch }}
+          cli=qatention-cli-macos-${{ matrix.arch }}
+          osxcross/bin/rcodesign sign "$cli"
+          test "$(osxcross/bin/${{ matrix.arch }}-apple-darwin23.5-lipo -archs "$cli" | xargs)" = '${{ matrix.arch }}'
+          PYTHONPATH=scripts python3 -c 'from pathlib import Path; from verify_macos_signature import verify; import sys; verify(Path(sys.argv[1]))' "$cli"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: qatention-cli-macos-${{ matrix.arch }}
+          archive: false
+          if-no-files-found: error

@@ -28,8 +28,10 @@ jobs:
         include:
           - target: linux-x64
             binary: qatention-linux-x64
+            cli: qatention-cli-linux-x64
           - target: windows-x64
             binary: qatention-windows-x64.exe
+            cli: qatention-cli-windows-x64.exe
     runs-on: ubuntu-24.04
     env:
       QT_QPA_PLATFORM: offscreen
@@ -129,23 +131,26 @@ jobs:
           python scripts/smoke_installed.py dist
           test -x dist/bin/tesseract
           test -s dist/bin/tessdata/eng.traineddata
-          TESSDATA_PREFIX=/nonexistent python tests/capture_shutdown_test.py dist/bin/qatention-capture
+          TESSDATA_PREFIX=/nonexistent python tests/capture_shutdown_test.py dist/bin/qatention-cli
       - name: Build and test the single-file download
         run: |
           bash scripts/build_portable.sh dist '${{ matrix.target }}'
-          if [[ '${{ matrix.target }}' == windows-x64 ]]; then
-            xvfb-run -a python3 scripts/test_portable.py '${{ matrix.binary }}'
-          else
-            python3 scripts/test_portable.py '${{ matrix.binary }}'
-          fi
+          runner=()
+          if [[ '${{ matrix.target }}' == windows-x64 ]]; then runner=(xvfb-run -a); fi
+          "${runner[@]}" python3 scripts/test_portable.py '${{ matrix.binary }}' '${{ matrix.cli }}'
       - name: Test portable agent against guest VGA and input
         if: matrix.target == 'linux-x64'
         run: |
           TESSDATA_PREFIX=/nonexistent timeout 60 python3 tests/qemu_console.py \
-            build/qatention-hardware-check qemu-system-x86_64 nasm "$PWD/${{ matrix.binary }}" --capture
+            build/qatention-hardware-check qemu-system-x86_64 nasm "$PWD/${{ matrix.cli }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ matrix.binary }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.cli }}
           archive: false
           if-no-files-found: error
 
@@ -222,7 +227,7 @@ jobs:
           cmake -S "$RUNNER_TEMP/kit/qatention/usb-key" -B "$RUNNER_TEMP/clients" \
             -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DQATENTION_SOURCE="$PWD"
           cmake --build "$RUNNER_TEMP/clients" --parallel 3 --target \
-            qatention-capture usb-key power-client qatention-hardware-check asus-client
+            qatention-cli usb-key power-client qatention-hardware-check asus-client
       - name: Prepare the x86 guest kernel
         id: guest
         run: |

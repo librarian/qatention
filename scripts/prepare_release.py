@@ -9,8 +9,10 @@ import re
 import subprocess
 
 WORKFLOWS = {
-    'build.yml': ('desktop', ['qatention-linux-x64', 'qatention-windows-x64.exe']),
-    'macos-cross.yml': ('macos', ['qatention-macos-arm64.zip', 'qatention-macos-x86_64.zip']),
+    'build.yml': ('desktop', ['qatention-linux-x64', 'qatention-windows-x64.exe',
+                              'qatention-cli-linux-x64', 'qatention-cli-windows-x64.exe']),
+    'macos-cross.yml': ('macos', ['qatention-macos-arm64.zip', 'qatention-macos-x86_64.zip',
+                                  'qatention-cli-macos-arm64', 'qatention-cli-macos-x86_64']),
     'android.yml': ('android', ['qatention-android-arm64-preview.apk']),
     'quality.yml': ('quality', []),
 }

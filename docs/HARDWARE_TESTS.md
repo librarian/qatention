@@ -91,7 +91,7 @@ A second Space switches the guest to BIOS text mode. A new checker session
 reads the actual VGA pixels with `--ocr` and must return the two lines
 `System ready` and `Console login:` exactly.
 
-The test then connects `qatention-capture --agent` to the loopback console.
+The test then connects `qatention-cli --agent` to the loopback console.
 It requests word boxes, types `ok`, sends Enter and clicks the center of
 `System`. The fixture translates the client's ATEN keyboard and pointer
 packets into QMP input events. The boot sector checks the BIOS keystrokes
@@ -143,7 +143,7 @@ and the module decompressor. See the kit README for kernel requirements.
 ```sh
 cmake -S "$KIT/qatention/usb-key" -B build-x10 -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DQATENTION_SOURCE="$PWD"
-cmake --build build-x10 --target qatention-capture usb-key power-client
+cmake --build build-x10 --target qatention-cli usb-key power-client
 bash scripts/test_aspeed.sh "$KIT" build-x10 "$IMAGE" \
   "/boot/vmlinuz-$(uname -r)" /bin/busybox
 ```
@@ -279,11 +279,11 @@ done
 
 The firmware job sets `QATENTION_TEST_AGENT=1` to boot a fresh snapshot
 from the same verified ZIP after each board's power and media checks.
-For a local run, build `qatention-capture` alongside `asus-client` and
+For a local run, build `qatention-cli` alongside `asus-client` and
 install Tesseract with English data or use a build with bundled OCR.
 
 ```bash
-cmake --build build-smci --target qatention-capture asus-client
+cmake --build build-smci --target qatention-cli asus-client
 QATENTION_TEST_AGENT=1 bash scripts/test_supermicro.sh X12 "$KIT" build-smci \
   "$KERNEL" /bin/busybox "$RELEASE"
 ```

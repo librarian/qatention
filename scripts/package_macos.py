@@ -24,8 +24,8 @@ plugins = contents / 'PlugIns'
 resources = contents / 'Resources'
 frameworks.mkdir(exist_ok=True)
 resources.mkdir(exist_ok=True)
-cli = dest / 'bin/qatention-capture'
-shutil.move(cli, contents / 'MacOS/qatention-capture')
+cli = dest / 'bin/qatention-cli'
+shutil.move(cli, contents / 'MacOS/qatention-cli')
 otool = tools / (args.arch + '-apple-darwin23.5-otool')
 lipo = tools / (args.arch + '-apple-darwin23.5-lipo')
 signer = tools / 'rcodesign'
@@ -138,5 +138,5 @@ print(f'Validated {len(checked)} Mach-O files for {args.arch}; no runtime test o
     'Extract the ZIP and open qatention.app. This is an ad-hoc-signed test build,\n'
     'not Developer-ID signed or notarized. If macOS blocks it, use System Settings >\n'
     'Privacy & Security > Open Anyway after attempting to open it.\n'
-    'CLI: qatention.app/Contents/MacOS/qatention-capture --check-native-decoder\n'
+    'CLI: qatention.app/Contents/MacOS/qatention-cli --check-native-decoder\n'
     'Please check login, video, input, reconnect, ISO mount/unmount and debug logging.\n')

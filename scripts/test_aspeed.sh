@@ -11,7 +11,7 @@ if [[ -n ${6:-} ]]; then
 fi
 
 tools="$kit/qatention"
-capture="$clients/qatention/qatention-capture"
+capture="$clients/qatention/qatention-cli"
 python3 -B "$tools/test.py" "$kit/bin"
 
 # The tests share fixed loopback ports. Each boots a fresh BMC snapshot.

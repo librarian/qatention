@@ -66,4 +66,4 @@ with tempfile.TemporaryDirectory(prefix='qatention-wine-') as work:
     subprocess.run([args.wine, str(bin_dir / 'qatention.exe'), '--smoke-test'],
                    cwd=work, env=environment, check=True, timeout=45)
 
-subprocess.run([args.wine, str(bin_dir / 'qatention-capture.exe'), '--check-native-decoder'], env=environment, check=True, timeout=30)
+subprocess.run([args.wine, str(bin_dir / 'qatention-cli.exe'), '--check-native-decoder'], env=environment, check=True, timeout=30)
