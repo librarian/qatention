@@ -133,16 +133,11 @@ jobs:
       - name: Build and test the single-file download
         run: |
           bash scripts/build_portable.sh dist '${{ matrix.target }}'
-          binary="$PWD/${{ matrix.binary }}"
-          runner=()
           if [[ '${{ matrix.target }}' == windows-x64 ]]; then
-            runner=(xvfb-run -a wine)
+            xvfb-run -a python3 scripts/test_portable.py '${{ matrix.binary }}'
+          else
+            python3 scripts/test_portable.py '${{ matrix.binary }}'
           fi
-          cd "$RUNNER_TEMP"
-          timeout 90 "${runner[@]}" "$binary" --smoke-test
-          timeout 60 "${runner[@]}" "$binary" --capture --check-native-decoder
-          version=$("${runner[@]}" "$binary" --capture --version | tr -d '\r')
-          test "$version" = "qatention-capture $(cat "$GITHUB_WORKSPACE/VERSION")"
       - name: Test portable agent against guest VGA and input
         if: matrix.target == 'linux-x64'
         run: |
