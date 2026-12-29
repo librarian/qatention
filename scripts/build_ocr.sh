@@ -13,6 +13,8 @@ case "${2:-linux-x64}" in
     suffix=.exe
     toolchain+=("-DCMAKE_TOOLCHAIN_FILE=$root/cmake/toolchains/mingw64.cmake") ;;
   arm64|x86_64)
+    # Pass the target architecture into Tesseract's nested IPO probe.
+    toolchain+=(-DCMAKE_POLICY_DEFAULT_CMP0137=NEW)
     toolchain+=("-DCMAKE_TOOLCHAIN_FILE=$root/cmake/toolchains/osxcross.cmake"
                 "-DCMAKE_OSX_ARCHITECTURES=$2" "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-headerpad,0x1000") ;;
   *) echo "Unsupported OCR target: $2" >&2; exit 1 ;;
