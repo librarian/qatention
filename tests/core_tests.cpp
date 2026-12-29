@@ -1246,7 +1246,14 @@ private slots:
                 packet(35, expected[command], {}));
             peer->sendBinaryMessage(packet(36, 0, {}));
             QTRY_COMPARE(powerResults.size(), command + 1);
+            QVERIFY(powerResults.last().at(1).toBool());
         }
+        client.power(1);
+        QTRY_COMPARE(packets.size(), 1);
+        packets.clear();
+        peer->sendBinaryMessage(packet(36, 1, {}));
+        QTRY_COMPARE(powerResults.size(), 5);
+        QVERIFY(!powerResults.last().at(1).toBool());
 
         QByteArray header(88, 0);
         qToLittleEndian(quint16(8), header.data() + 6);

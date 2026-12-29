@@ -13,6 +13,8 @@ class CaptureAgent final: public QObject
 public:
     CaptureAgent(
         aten::Session& session,
+        aten::Media& media,
+        std::function<QString(const QString&)> attach,
         int timeoutMs,
         std::function<void(int)> finish,
         QString language,
@@ -24,9 +26,25 @@ public:
     }
 
     void stop();
+    void announce();
 
 private:
     aten::Session& session;
+    aten::Media& media;
+    std::function<QString(const QString&)> attach;
+    enum class MediaRequest
+    {
+        None,
+        Mount,
+        Unmount
+    };
+    MediaRequest mediaRequest = MediaRequest::None;
+    bool awaitingPower = false;
+    int quality = 11, mode = 0, fps = 10, fullSeconds = 5;
+    void mediaChanged();
+    void power(const QString& action);
+    void display(const QJsonObject& object);
+    QJsonObject controls() const;
     std::function<void(int)> finish;
     QTimer input, refreshTimeout, typing, mouseTimer;
 

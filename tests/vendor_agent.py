@@ -1,7 +1,10 @@
 """Test agent OCR and input through Supermicro firmware in the ASPEED QEMU kit."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 import json
+import os
+import select
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,12 +17,31 @@ from x10 import export_ports
 from bridge import command, publish
 from initrd import initramfs
 from live import running, wait_until
-from power import GPIO, blank, computer, connect
+from power import GPIO, RESET, blank, computer, connect
 
 # Observe the Linux evdev stream independently of the remote viewer.
 INIT = r"""
 printf '\033[0;97;40m\033[2J\033[?25l\033[5;6HSystem ready\033[8;6HConsole login:' >/dev/tty0
 echo BOOTED
+(
+    while true; do
+        for drive in /sys/class/block/sr*; do
+            [ -r "$drive/device/vendor" ] || continue
+            read -r vendor < "$drive/device/vendor"
+            [ "$vendor" != QEMU ] || continue
+            dev="/dev/${drive##*/}"
+            if mount -t iso9660 -o ro "$dev" /media 2>/dev/null; then
+                sha256sum /media/verify.bin
+                umount /media
+                echo ISO_READ
+                while [ -b "$dev" ]; do sleep 1; done
+                echo ISO_REMOVED
+                exit
+            fi
+        done
+        sleep 1
+    done
+) &
 watch() {
     while dd bs=24 count=1 of="/dev/$1" 2>/dev/null; do
         set -- "$1" $(od -An -j16 -tu2 "/dev/$1")
@@ -48,7 +70,12 @@ done
 
 
 def run(work, binaries, board, port, ports, gpio, capture, args):
-    drivers = ('evdev', 'xhci_pci', 'usbhid', 'hid_generic')
+    drivers = ('evdev', 'xhci_pci', 'usbhid', 'hid_generic', 'usb_storage', 'sr_mod', 'isofs')
+    payload = os.urandom(64 * 1024)
+    (work / 'disc').mkdir()
+    (work / 'disc/verify.bin').write_bytes(payload)
+    subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-r', '-J',
+                    '-o', 'test.iso', 'disc'], cwd=work, check=True)
     initramfs(work, args.busybox, args.release, drivers, INIT)
     serial = work / 'serial'
     boot = ['-kernel', args.kernel.resolve(), '-initrd', 'initrd',
@@ -133,6 +160,40 @@ def run(work, binaries, board, port, ports, gpio, capture, args):
         except (TimeoutError, AssertionError):
             print(log()[-1000:])
             raise
+        if board != 'X14':
+            request(op='display', mode=444, quality=9, fps=10, fullSeconds=5)
+        if not request(op='mount-iso', path='test.iso')['mounted']:
+            raise AssertionError('ISO not mounted')
+        digest = hashlib.sha256(payload).hexdigest()
+        wait_until(host, lambda: 'ISO_READ' in log() and digest in log(), 90, 'guest ISO read')
+        if request(op='unmount-iso')['mounted']:
+            raise AssertionError('ISO still mounted')
+        wait_until(host, lambda: 'ISO_REMOVED' in log(), 60, 'USB CD removal')
+        print('PASS', board, 'guest ISO digest and eject', flush=True)
+
+        # Observe the BMC reset output directly, even if the pulse precedes
+        # the Redfish response. The PC is disposable and isolated.
+        def reset_asserted():
+            return not sm.SupermicroButtons.read(gpio) & RESET
+
+        if reset_asserted():
+            raise AssertionError('Reset already active')
+        client.stdin.write('{"op":"power","action":"reset"}\n')
+        client.stdin.flush()
+        deadline = time.monotonic() + 30
+        seen = False
+        response = None
+        while time.monotonic() < deadline:
+            seen |= reset_asserted()
+            if response is None and select.select([client.stdout], [], [], 0)[0]:
+                response = request()
+            if seen and response:
+                break
+            time.sleep(0.01)
+        expected = 'accepted' if board == 'X14' else 'sent'
+        if not seen or not response or response['result'] != expected:
+            raise AssertionError(f'Reset GPIO {seen}, reply {response}')
+        print('PASS', board, 'power reset signal', flush=True)
         request(op='quit')
         if client.wait(timeout=15):
             raise AssertionError('Agent did not exit cleanly')

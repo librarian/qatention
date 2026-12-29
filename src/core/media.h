@@ -45,6 +45,11 @@ public:
         return phase != Idle;
     }
 
+    bool mounted() const
+    {
+        return phase == Serving;
+    }
+
     bool hasImage() const
     {
         return cd != nullptr;

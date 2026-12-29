@@ -313,7 +313,8 @@ void Session::openBmcPower(int command)
             if (command >= 0) {
                 emit powerResult(
                     ok ? "Power command accepted"
-                       : QString("Power command failed (HTTP %1)").arg(status));
+                       : QString("Power command failed (HTTP %1)").arg(status),
+                    ok);
                 return;
             }
             pollingPower = false;

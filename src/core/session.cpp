@@ -810,10 +810,10 @@ void Session::connectMegaRac(
         megaRac,
         &MegaRac::powerResult,
         this,
-        [this](const QString& message)
+        [this](const QString& message, bool accepted)
         {
             emit diagnostic(message);
-            emit powerResult(message);
+            emit powerResult(message, accepted);
         });
     connect(
         megaRac,

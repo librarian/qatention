@@ -73,7 +73,9 @@ MegaRac::MegaRac(const QString& origin, QObject* parent)
         &QTimer::timeout,
         this,
         [this]
-        { emit powerResult("No response to the MegaRAC power command"); });
+        {
+            emit powerResult("No response to the MegaRAC power command", false);
+        });
     socket.setMaxAllowedIncomingFrameSize(MaxPayload);
     socket.setMaxAllowedIncomingMessageSize(MaxPayload);
     connect(
@@ -258,7 +260,8 @@ void MegaRac::handle(quint16 type, quint16 status, QByteArrayView payload)
                 powerDeadline.stop();
                 emit powerResult(
                     status == 0 ? "Power command accepted"
-                                : "BMC rejected the power command");
+                                : "BMC rejected the power command",
+                    status == 0);
             }
             break;
         case MouseMode:

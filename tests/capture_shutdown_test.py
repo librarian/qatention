@@ -55,6 +55,23 @@ class ConsolePeer(socketserver.BaseRequestHandler):
             struct.pack_into('>HHI', rectangle, 8, size, size, 0x57 if self.server.aspeed else 0)
             payload = bytes.fromhex('000001bc0000205300000000') if self.server.aspeed else b'\x01' + bytes(17)
             struct.pack_into('>I', rectangle, 20, len(payload))
+            if self.server.agent == 'controls':
+                # A powered-off host has no usable framebuffer.
+                struct.pack_into('>HH', rectangle, 8, 0x8000, 0x8000)
+                struct.pack_into('>I', rectangle, 20, 0)
+                self.request.sendall(bytes.fromhex('37000000') + rectangle)
+                while True:
+                    kind = read_exact(self.request, 1)[0]
+                    if kind == 0x1a:
+                        self.server.power.append(read_exact(self.request, 1)[0])
+                        self.request.sendall(bytes.fromhex('37000001'))
+                    elif kind == 0x32:
+                        self.server.display.append(read_exact(self.request, 4))
+                    elif kind in (3, 0x15, 0x37):
+                        read_exact(self.request, {3: 9, 0x15: 8, 0x37: 0}[kind])
+                    else:
+                        self.server.error = f'unexpected control packet {kind}'
+                        return
             self.request.sendall(rectangle + payload)
             if self.server.agent:
                 # The agent explicitly requests one more non-incremental frame.
@@ -99,6 +116,7 @@ class MediaPeer(socketserver.BaseRequestHandler):
                     response = 11
                 elif command == 5:
                     self.server.detached = True
+                    self.server.detach_count += 1
                     response = 6
                 else:
                     continue  # Device configuration, no reply required.
@@ -142,6 +160,9 @@ class ShutdownTests(unittest.TestCase):
         with running(Server(('127.0.0.1', 0), ConsolePeer)) as console, \
                 running(Server(('127.0.0.1', 0), MediaPeer)) as media:
             media.detached = False
+            media.detach_count = 0
+            console.power = []
+            console.display = []
             console.aspeed = aspeed
             console.agent = agent
             console.keys = []
@@ -182,7 +203,15 @@ class ShutdownTests(unittest.TestCase):
                 args = [EXECUTABLE, '--http', '--host', '127.0.0.1', '--user', 'fixture',
                         '--web-port', str(web.server_port)]
                 if agent:
-                    self.check_agent(args, work, agent == 'quit')
+                    if agent == 'controls':
+                        self.check_controls(args, work)
+                        self.assertEqual(console.power, [1, 2, 3, 0])
+                        self.assertEqual(console.display, [bytes.fromhex('000901bc')])
+                        self.assertEqual(media.detach_count, 2)
+                        self.assertEqual(logout_after_detach, [True])
+                        self.assertIsNone(console.error)
+                    else:
+                        self.check_agent(args, work, agent == 'quit')
                     if agent == 'quit':
                         expected = []
                         # F11, Ctrl+Alt+Del, then A! and Enter. Reject the
@@ -232,6 +261,44 @@ class ShutdownTests(unittest.TestCase):
                 if mount:
                     self.assertTrue(media.detached)
                     self.assertEqual(logout_after_detach, [True])
+
+    def test_agent_controls(self):
+        self.exercise(False, agent='controls')
+
+    def check_controls(self, args, work):
+        image = Path(work) / 'test disc.iso'
+        image.write_bytes(bytes(2048))
+        (Path(work) / 'empty.iso').touch()
+        commands = [
+            dict(op='status'), dict(op='screenshot'),
+            dict(op='power', action='bogus'), dict(op='power', action='on'),
+            dict(op='display', quality=12, mode=444, fps=30),
+            dict(op='display', quality=9, fps=30, fullSeconds=2),
+            dict(op='mount-iso', path='empty.iso'),
+            dict(op='mount-iso', path=image.name), dict(op='status'),
+            dict(op='mount-iso', path=image.name), dict(op='power', action='reset'),
+            dict(op='unmount-iso'), dict(op='status'),
+            dict(op='mount-iso', path=image.name),
+            dict(op='power', action='soft-off'), dict(op='power', action='off'),
+            dict(op='quit')]
+        data = 'fixture\n' + ''.join(json.dumps(dict(c, id=i)) + '\n'
+                                     for i, c in enumerate(commands))
+        result = subprocess.run([*args, '--agent', '--timeout', '2'], input=data,
+                                capture_output=True, text=True, cwd=work, timeout=10)
+        image.unlink()
+        (Path(work) / 'empty.iso').unlink()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ready, *answers = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(ready['frame'], 0)
+        self.assertEqual([a['id'] for a in answers], list(range(len(commands))))
+        self.assertEqual([a['id'] for a in answers if not a['ok']], [1, 2, 4, 6, 9], answers)
+        self.assertEqual(answers[0]['powerState'], 'off')
+        self.assertEqual(answers[3]['result'], 'sent')
+        self.assertEqual(answers[8]['powerState'], 'on')
+        self.assertTrue(answers[8]['mounted'])
+        self.assertFalse(answers[12]['mounted'])
+        self.assertEqual([answers[8][k] for k in ('quality', 'mode', 'fps', 'fullSeconds')],
+                         [9, 444, 30, 2])
 
     def check_agent(self, args, work, quit_request):
         with subprocess.Popen([*args, '--agent', '--timeout', '1'], cwd=work,

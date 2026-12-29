@@ -162,7 +162,7 @@ signals:
         const QSslCertificate& certificate);
     void videoPacket(const QByteArray& packet, quint32 encoding);
     void diagnostic(const QString& message);
-    void powerResult(const QString& message);
+    void powerResult(const QString& message, bool accepted);
     void unsupportedFrame(const QByteArray& packet);
     void stateChanged();
     void frameReady(const QImage& image, bool provisional = false);

@@ -2,9 +2,11 @@
 
 #include "core/input.h"
 #include "core/keyboard.h"
+#include "core/media.h"
 #include "core/ocr.h"
 
 #include <QBuffer>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeySequence>
@@ -131,15 +133,35 @@ QJsonObject snapshot(
 
 CaptureAgent::CaptureAgent(
     aten::Session& connection,
+    aten::Media& device,
+    std::function<QString(const QString&)> mountImage,
     int timeoutMs,
     std::function<void(int)> done,
     QString language,
     QString keyboard)
     : session(connection)
+    , media(device)
+    , attach(std::move(mountImage))
     , finish(std::move(done))
     , defaultLanguage(std::move(language))
     , defaultLayout(std::move(keyboard))
 {
+    connect(&media, &aten::Media::changed, this, &CaptureAgent::mediaChanged);
+    connect(
+        &session,
+        &aten::Session::powerResult,
+        this,
+        [this](const QString& message, bool accepted)
+        {
+            if (awaitingPower) {
+                awaitingPower = false;
+                if (accepted) {
+                    reply({{"result", "accepted"}});
+                } else {
+                    reply({{"error", message}});
+                }
+            }
+        });
     input.setInterval(25);
     mouseTimer.setInterval(20);
     connect(&mouseTimer, &QTimer::timeout, this, &CaptureAgent::sendMouseStep);
@@ -185,7 +207,12 @@ CaptureAgent::CaptureAgent(
         &session,
         &aten::Session::clearFrame,
         this,
-        [this] { latest = {}; });
+        [this]
+        {
+            latest = {};
+            provisional = false;
+            announce();
+        });
     connect(
         &session,
         &aten::Session::frameReady,
@@ -196,15 +223,121 @@ CaptureAgent::CaptureAgent(
             provisional = standby;
             ++sequence;
             if (!ready()) {
-                input.start();
-                auto message = metadata();
-                message["event"] = "ready";
-                reply(message);
+                announce();
             } else if (refreshTimeout.isActive()) {
                 refreshTimeout.stop();
                 reply(metadata());
             }
         });
+}
+
+void CaptureAgent::announce()
+{
+    if (!ready() && session.connected()) {
+        input.start();
+        auto message = metadata();
+        message["event"] = "ready";
+        reply(message);
+    }
+}
+
+QJsonObject CaptureAgent::controls() const
+{
+    const int state = session.hostPower();
+    return {
+        {"powerState",
+         state == 1   ? "on"
+         : state == 0 ? "off"
+                      : "unknown"},
+        {"canPower", session.powerControls()},
+        {"canMountIso", session.mediaControls() && !media.busy()},
+        {"mounted", media.mounted()},
+        {"mediaStatus", media.status()},
+        {"canSetDisplay", session.atenControls()},
+        {"quality", quality},
+        {"mode", mode},
+        {"fps", fps},
+        {"fullSeconds", fullSeconds}};
+}
+
+void CaptureAgent::mediaChanged()
+{
+    if (mediaRequest == MediaRequest::None ||
+        (media.busy() && !media.mounted()))
+    {
+        return;
+    }
+    const bool success =
+        media.mounted() == (mediaRequest == MediaRequest::Mount);
+    mediaRequest = MediaRequest::None;
+    auto response = controls();
+    if (!success) {
+        response["error"] = media.status();
+    }
+    reply(response);
+}
+
+void CaptureAgent::power(const QString& action)
+{
+    const QStringList commands{"off", "on", "reset", "soft-off"};
+    const auto command = commands.indexOf(action);
+    if (action == "status") {
+        reply(controls());
+    } else if (command < 0) {
+        reply(
+            {{"error",
+              "Expected power action status, on, off, reset or soft-off"}});
+    } else if (!session.powerControls()) {
+        reply({{"error", "Power control unavailable"}});
+    } else {
+        // ATEN reports state separately, without a command acknowledgement.
+        const bool sentOnly = session.atenControls();
+        awaitingPower = !sentOnly;
+        session.power(int(command));
+        if (sentOnly) {
+            reply({{"result", "sent"}});
+        }
+    }
+}
+
+void CaptureAgent::display(const QJsonObject& object)
+{
+    if (!session.atenControls()) {
+        reply({{"error", "Display preferences unavailable for this console"}});
+        return;
+    }
+    const auto setting = [&object](const QString& name, int current)
+    {
+        return object.contains(name) ? object.value(name).toInt(-99) : current;
+    };
+    const int q = setting("quality", quality);
+    // An ATEN quality update must include a format. Prefer text detail
+    // until the caller selects another format.
+    const int m =
+        setting("mode", !mode && object.contains("quality") ? 444 : mode);
+    const int rate = setting("fps", fps);
+    const int full = setting("fullSeconds", fullSeconds);
+    if (q < 0 || q > 11 || (m != 0 && m != 422 && m != 444) ||
+        (object.contains("quality") && !m) || rate < 0 || rate > 1000 ||
+        full < -1 || full > 60)
+    {
+        reply(
+            {{"error",
+              "Expected quality 0-11 with mode 422 or 444, fps 0-1000 and "
+              "fullSeconds -1 to 60"}});
+        return;
+    }
+    if (object.contains("quality") || object.contains("mode")) {
+        quality = q;
+        mode = m;
+        session.setDisplay(q, m);
+    }
+    if (object.contains("fps") || object.contains("fullSeconds")) {
+        fps = rate;
+        fullSeconds = full;
+        session.setStreaming(true, rate ? 1000 / rate : 0, full);
+    }
+    reply(controls());
 }
 
 void CaptureAgent::stop()
@@ -217,6 +350,7 @@ void CaptureAgent::stop()
     typing.stop();
     refreshTimeout.stop();
     session.disconnect(this);
+    media.disconnect(this);
 }
 
 QJsonObject CaptureAgent::metadata() const
@@ -377,11 +511,42 @@ void CaptureAgent::request(const QByteArray& line)
         finish(0);
     } else if (op == "status") {
         auto status = metadata();
+        const auto info = controls();
+        for (auto it = info.begin(); it != info.end(); ++it) {
+            status.insert(it.key(), it.value());
+        }
         status["layout"] = defaultLayout;
         status["language"] = defaultLanguage;
         status["layouts"] = QJsonArray::fromStringList(aten::keyboardLayouts());
         status["languages"] = QJsonArray::fromStringList(aten::ocrLanguages());
         reply(status);
+    } else if (op == "power") {
+        power(object.value("action").toString());
+    } else if (op == "display") {
+        display(object);
+    } else if (op == "mount-iso") {
+        const auto path = object.value("path").toString();
+        if (path.isEmpty() || path.contains(QChar::Null) ||
+            !QFileInfo(path).isFile())
+        {
+            reply({{"error", "Expected a local ISO path"}});
+        } else if (media.busy() || !session.mediaControls()) {
+            reply({{"error", "Virtual media unavailable or already in use"}});
+        } else {
+            mediaRequest = MediaRequest::Mount;
+            const auto error = attach(path);
+            if (!error.isEmpty()) {
+                mediaRequest = MediaRequest::None;
+                reply({{"error", error}});
+            }
+        }
+    } else if (op == "unmount-iso") {
+        if (!media.busy()) {
+            reply(controls());
+        } else {
+            mediaRequest = MediaRequest::Unmount;
+            media.unmount();
+        }
     } else if ((op == "key" || op == "type") && !session.canSendInput()) {
         reply({{"error", "Keyboard control unavailable"}});
     } else if (op == "key") {
@@ -424,7 +589,8 @@ void CaptureAgent::request(const QByteArray& line)
     } else if (op != "ocr" && op != "screenshot") {
         reply(
             {{"error",
-              "Expected status, refresh, ocr, screenshot, key, type, mouse or "
+              "Expected status, refresh, ocr, screenshot, key, type, mouse, "
+              "display, power, mount-iso, unmount-iso or "
               "quit"}});
     } else if (latest.isNull()) {
         reply({{"error", "No console frame available"}});

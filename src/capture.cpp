@@ -293,7 +293,7 @@ int main(int argc, char** argv)
                 &app,
                 [&]
                 {
-                    if (mount) {
+                    if (media.busy()) {
                         media.unmount();
                     }
                     session.close();
@@ -301,30 +301,18 @@ int main(int argc, char** argv)
                     exitWhenClean();
                 });
         };
-        if (agentMode) {
-            agent = std::make_unique<CaptureAgent>(
-                session,
-                seconds * 1000,
-                finish,
-                parser.value("ocr-language"),
-                parser.value("layout"));
-        }
-        auto attach = [&]
+        auto attach = [&](const QString& path) -> QString
         {
             if (endpoint.host.isEmpty() && session.webMedia()) {
                 if (parser.isSet("vmedia-host") ||
                     parser.isSet("vmedia-port") || parser.isSet("vmedia-plain"))
                 {
-                    std::cerr
-                        << "WebSocket virtual media uses the console HTTPS "
-                           "endpoint\n";
-                    finish(1);
-                    return;
+                    return "WebSocket virtual media uses the console HTTPS "
+                           "endpoint";
                 }
-                started = true;
                 session.setKeepMedia(true);
-                session.mountMedia(media, parser.value("mount-iso"));
-                return;
+                session.mountMedia(media, path);
+                return {};
             }
             auto mediaEndpoint =
                 endpoint.host.isEmpty() ? session.mediaEndpoint() : endpoint;
@@ -338,12 +326,28 @@ int main(int argc, char** argv)
             if (parser.isSet("vmedia-plain")) {
                 mediaEndpoint.tls = false;
             }
-            started = true;
             session.setKeepMedia(true);
-            media.mount(
-                mediaEndpoint,
-                !parser.isSet("verify-cert"),
-                parser.value("mount-iso"));
+            media.mount(mediaEndpoint, !parser.isSet("verify-cert"), path);
+            return {};
+        };
+        if (agentMode) {
+            agent = std::make_unique<CaptureAgent>(
+                session,
+                media,
+                attach,
+                seconds * 1000,
+                finish,
+                parser.value("ocr-language"),
+                parser.value("layout"));
+        }
+        auto attachOnce = [&]
+        {
+            started = true;
+            const auto error = attach(parser.value("mount-iso"));
+            if (!error.isEmpty()) {
+                std::cerr << error.toStdString() << "\n";
+                finish(1);
+            }
         };
         QObject::connect(
             &media,
@@ -354,7 +358,7 @@ int main(int argc, char** argv)
                 session.setKeepMedia(media.busy());
                 exitWhenClean();
                 std::cerr << media.status().toStdString() << "\n";
-                if (media.status().startsWith("Mounted:")) {
+                if (media.mounted()) {
                     mounted = true;
                 }
                 if (started && !media.busy() && !finishing) {
@@ -377,7 +381,7 @@ int main(int argc, char** argv)
                         finish(1);
                         return;
                     }
-                    attach();
+                    attachOnce();
                 } else if (
                     !session.busy() && (session.status() != "Disconnected" ||
                                         (agent && agent->ready())))
@@ -481,7 +485,8 @@ int main(int argc, char** argv)
                 if (finishing) {
                     return;
                 }
-                if (agent && agent->ready()) {
+                if (agent && session.connected()) {
+                    agent->announce();
                     return;
                 }
                 if (!standby.isNull()) {
@@ -499,7 +504,7 @@ int main(int argc, char** argv)
             [&]
             {
                 if (mount && parser.isSet("jnlp")) {
-                    attach();
+                    attachOnce();
                 } else {
                     session.open(options);
                 }

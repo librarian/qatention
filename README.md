@@ -422,6 +422,43 @@ Requests are handled in order. An optional `id` is echoed. For example,
 - `quit` acknowledges the request and starts logout. Closing stdin also
   ends the session. Wait for process exit to let logout finish.
 
+#### Virtual media, display and power
+
+Use the same agent connection for installation and power management.
+Check `status` for `canMountIso`, `canSetDisplay`, `canPower` and `powerState`.
+A console can become ready with no video when the BMC reports no signal,
+or at the startup timeout if connected without a frame. A width and height
+of zero mean that screenshots and OCR have no frame yet.
+
+```json
+{"op":"mount-iso","path":"installer.iso"}
+{"op":"display","quality":9,"mode":444,"fps":10,"fullSeconds":5}
+{"op":"power","action":"status"}
+{"op":"power","action":"on"}
+```
+
+- `mount-iso` serves a local file read-only. Relative paths use the CLI's
+  working directory. Wait for `mounted: true` and keep the agent running while
+  the guest needs the disk. Use `{"op":"unmount-iso"}` before changing disks.
+  Both `quit` and EOF detach media during shutdown. `status` reports `mounted`
+  and `mediaStatus`. A failed mount leaves the session available for retry.
+- `display` updates ATEN preferences. Quality ranges from 0 to 11 (best).
+  Quality alone uses the selected mode or 444 for text. Mode 422 selects
+  normal chroma, and 0 stops overriding the server format without undoing
+  earlier changes. Omit quality with mode 0. Set `fps` to 0 for unlimited
+  or 1–1000 for a frame request limit. `fullSeconds` accepts -1 for every
+  frame, 0 for incremental only, or 1–60 for periodic full updates.
+  Settings are requested values. OpenBMC and MegaRAC reject this operation.
+- Power actions take effect **without a confirmation prompt**. Use `on` to
+  start the host, `soft-off` to request ACPI shutdown, `off` to force power
+  off, or `reset` for a hard reset. Forced off and reset can lose data.
+  ATEN replies `sent`. OpenBMC and MegaRAC wait for the BMC to accept or
+  reject the request. Poll `status` for the latest reported `powerState`
+  (`on`, `off`, or `unknown`). Acknowledgement does not establish that the
+  host has finished booting or shutting down.
+
+#### OCR coordinates
+
 Request word positions with `{"op":"ocr","words":true}`. The reply includes
 `screenText` and a `words` array in reading order. Each entry has a one-based
 line number and a rectangle in original screenshot pixels. For example,

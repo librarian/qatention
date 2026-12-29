@@ -294,5 +294,7 @@ console, checks its position, types `ok`, sends Enter and clicks the center
 of the word. The test reads the vendor USB devices through Linux evdev
 over a separate serial connection. It checks ordered key presses and
 releases, both absolute axes within one pixel and a left-button press and
-release. QMP supplies the screen and GPIO setup. All input travels through
-the firmware.
+release. The same agent mounts an ISO, checks its payload digest through
+the Linux guest, ejects the disk and requests a reset. The test samples the
+BMC reset GPIO independently. X12 and X13 also receive a display preference
+update. QMP supplies video and GPIO access. Input travels through the firmware.

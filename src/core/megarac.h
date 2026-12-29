@@ -55,7 +55,7 @@ signals:
         bool changed,
         const QImage& image);
     void powerState(int state);
-    void powerResult(const QString& message);
+    void powerResult(const QString& message, bool accepted);
 
 private:
     QWebSocket socket;
