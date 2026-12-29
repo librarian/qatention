@@ -588,6 +588,7 @@ void MainWindow::makeMenus()
                        QString& selected)
     {
         auto* menu = keys->addMenu(title);
+        // QObject parent ownership: the menu deletes this group.
         auto* group = new QActionGroup(menu);
         const auto saved = settings.value(setting).toString();
         if (!smoke && codes.contains(saved)) {
@@ -615,7 +616,7 @@ void MainWindow::makeMenus()
                     }
                 });
         }
-    };
+    };   // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
     choices(
         "Paste keyboard layout",
         "pasteLayout",
