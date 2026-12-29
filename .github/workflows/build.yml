@@ -25,7 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux-x64, windows-x64]
+        include:
+          - target: linux-x64
+            binary: qatention-linux-x64
+          - target: windows-x64
+            binary: qatention-windows-x64.exe
     runs-on: ubuntu-24.04
     env:
       QT_QPA_PLATFORM: offscreen
@@ -126,11 +130,27 @@ jobs:
           test -x dist/bin/tesseract
           test -s dist/bin/tessdata/eng.traineddata
           TESSDATA_PREFIX=/nonexistent python tests/capture_shutdown_test.py dist/bin/qatention-capture
-      - name: Create ZIP
-        run: python scripts/archive.py dist qatention-${{ matrix.target }}.zip
+      - name: Build and test the single-file download
+        run: |
+          bash scripts/build_portable.sh dist '${{ matrix.target }}'
+          binary="$PWD/${{ matrix.binary }}"
+          runner=()
+          if [[ '${{ matrix.target }}' == windows-x64 ]]; then
+            runner=(xvfb-run -a wine)
+          fi
+          cd "$RUNNER_TEMP"
+          timeout 90 "${runner[@]}" "$binary" --smoke-test
+          timeout 60 "${runner[@]}" "$binary" --capture --check-native-decoder
+          version=$("${runner[@]}" "$binary" --capture --version | tr -d '\r')
+          test "$version" = "qatention-capture $(cat "$GITHUB_WORKSPACE/VERSION")"
+      - name: Test portable agent against guest VGA and input
+        if: matrix.target == 'linux-x64'
+        run: |
+          TESSDATA_PREFIX=/nonexistent timeout 60 python3 tests/qemu_console.py \
+            build/qatention-hardware-check qemu-system-x86_64 nasm "$PWD/${{ matrix.binary }}" --capture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: qatention-${{ matrix.target }}.zip
+          path: ${{ matrix.binary }}
           archive: false
           if-no-files-found: error
 

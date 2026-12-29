@@ -120,11 +120,28 @@ or the equivalent installed path. `--smoke-test` opens the UI briefly and checks
 that TLS and the bundled client certificate can be loaded; it makes no network
 connections. CI runs it both before and after packaging.
 
-CI uploads plain ZIP files with the Qt runtime, with no nested archive. Linux
-packages target the CI distribution's ABI, not every Linux release. Windows packages are unsigned.
-No signing credentials are required for these development builds.
-Linux still needs system graphics/input libraries (including libxkbcommon, X11/XCB,
-OpenGL/EGL, and fontconfig); the archive bundles Qt, not an entire Linux userspace.
+## Single-file downloads
+
+On Windows, open `qatention-windows-x64.exe`. The build is unsigned.
+On Linux, run `chmod +x qatention-linux-x64` once, then `./qatention-linux-x64`.
+The Linux build targets the CI distribution's ABI and needs system graphics
+and input libraries including libxkbcommon, X11/XCB, OpenGL/EGL and fontconfig.
+
+Both executables contain the desktop app, capture CLI, Qt runtime and plugins,
+OCR models, helper programs and licenses. The launcher extracts them into
+a fresh temporary directory for each session and removes it on normal exit.
+On Linux, set `TMPDIR` to an executable filesystem if /tmp is mounted noexec.
+An optional `client.pfx` still goes beside the downloaded file.
+
+Pass `--capture` first for the CLI. Use `--extract NEW_DIRECTORY` to keep
+an unpacked copy, inspect licenses or replace shared libraries. Run the
+extracted programs directly from `NEW_DIRECTORY/bin` to use your changes.
+The launcher preserves the working directory for relative paths.
+
+To build a single file from a complete deployment, use Go 1.20 or newer
+and run `bash scripts/build_portable.sh dist linux-x64` or use the Windows
+instructions below. macOS ships as a ZIP containing the app bundle, and
+Android as an APK.
 
 See [Console checks on hardware and QEMU](docs/HARDWARE_TESTS.md) to run
 the offscreen checker against a real ATEN, Supermicro or MegaRAC controller, or boot
@@ -298,7 +315,7 @@ Choose **Keys → Paste keyboard layout** to match the remote keyboard and
 **Keys → OCR language** for the preview and overlay. The desktop remembers
 these choices independently. Physical key forwarding is unchanged.
 
-Desktop archives include Tesseract and nine
+Desktop packages include Tesseract and nine
 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) models
 (about 29 MiB total). Recognition runs locally on the CPU, on demand. The application
 pipes the image to Tesseract in memory. OCR output can contain sensitive data.
@@ -319,7 +336,9 @@ argument from the desktop workflows.
 
 ## Diagnostic CLI
 
-Both archives include bin/qatention-capture (with .exe on Windows).
+For the examples below, replace `qatention-capture` with
+`./qatention-linux-x64 --capture` or `.\qatention-windows-x64.exe --capture`
+when using the single-file download.
 Passwords are prompted without terminal echo.
 
     qatention-capture --host bmc.example --user ADMIN --output console.bmp
@@ -472,7 +491,7 @@ cmake --build build-windows --parallel 3
 cmake --install build-windows --prefix "$PWD/dist"
 python scripts/package_windows.py --qt /path/to/windows/6.8.3/mingw_64 \
   --openssl openssl-windows --build build-windows --dest dist
-python scripts/archive.py dist qatention-windows-x64.zip
+bash scripts/build_portable.sh dist windows-x64
 ```
 
 The packaging script uses Qt's `windeployqt` under Wine and runs both core tests

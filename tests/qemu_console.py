@@ -137,7 +137,7 @@ def agent_input(capture, work, stream, size, pixels):
         args = ['127.0.0.1', 'token', 'pass', 'host', console.server_address[1], 623, 1, 1, 0, 5900]
         launch = work / 'console.jnlp'
         launch.write_text('<jnlp>' + ''.join(f'<argument>{v}</argument>' for v in args) + '</jnlp>')
-        with subprocess.Popen([capture, '--agent', '--host', '127.0.0.1', '--jnlp', launch],
+        with subprocess.Popen([*capture, '--agent', '--host', '127.0.0.1', '--jnlp', launch],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as agent:
             def exchange(**request):
                 if request:
@@ -174,7 +174,7 @@ def agent_input(capture, work, stream, size, pixels):
                     agent.kill()
 
 
-def main(checker, qemu, nasm, capture):
+def main(checker, qemu, nasm, *capture):
     with tempfile.TemporaryDirectory() as work, guest(qemu, nasm, Path(work)) as live:
         (w, h), frames, text_screen, stream = live
         report = exercise(checker, (w, h), frames, '--expect-protocol', 'aten',

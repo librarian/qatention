@@ -37,8 +37,10 @@ ClientIdentity loadClientIdentity(
             throw Error("Choose a client certificate file");
         }
     } else if (mode == "auto") {
-        const auto adjacent =
-            QCoreApplication::applicationDirPath() + "/client.pfx";
+        const auto adjacent = qEnvironmentVariable(
+                                  "QATENTION_PORTABLE_DIR",
+                                  QCoreApplication::applicationDirPath()) +
+                              "/client.pfx";
         if (QFile::exists(adjacent)) {
             path = adjacent;
         } else {

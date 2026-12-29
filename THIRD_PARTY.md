@@ -47,7 +47,7 @@ when a BMC rejects the current identity as an unknown CA.
 
 Qt is dynamically linked. This port uses Qt Core, Gui, Network, Concurrent, WebSockets and Widgets, plus Qt Test for tests. Qt and its bundled dependencies retain
 their own licenses; see https://doc.qt.io/qt-6.8/licensing.html . Development
-archives include Qt's LGPL/GPL license texts. Exact Qt source releases are at
+packages include Qt's LGPL/GPL license texts. Exact Qt source releases are at
 https://download.qt.io/archive/qt/6.8/6.8.3/single/ . Do not treat the application's
 MIT license as replacing Qt's or ASPEED's license.
 
@@ -112,4 +112,8 @@ patches and regression tests.
   of the Winsock import library name in the build configuration.
 - [Leptonica 1.87.0](https://github.com/DanBloomberg/leptonica/tree/1.87.0)
   is statically linked into the helper. Its BSD-style license and the two
-  Apache licenses are included in the desktop archive's `licenses` directory.
+  Apache licenses are included in the desktop package's `licenses` directory.
+
+The Windows and Linux launchers use the Go standard library. The Go license
+is included as `licenses/Go.txt`. Run the download with `--extract NEW_DIRECTORY`
+to access the licenses, decoder source and replaceable Qt shared libraries.
