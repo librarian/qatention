@@ -126,6 +126,7 @@ On Windows, open `qatention-windows-x64.exe`. The build is unsigned.
 On Linux, run `chmod +x qatention-linux-x64` once, then `./qatention-linux-x64`.
 The Linux build targets the CI distribution's ABI and needs system graphics
 and input libraries including libxkbcommon, X11/XCB, OpenGL/EGL and fontconfig.
+It also requires OpenSSL 3 for TLS.
 
 Both executables contain the desktop app, capture CLI, Qt runtime and plugins,
 OCR models, helper programs and licenses. The launcher extracts them into

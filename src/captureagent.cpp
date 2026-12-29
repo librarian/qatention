@@ -19,7 +19,7 @@
 #endif
 
 namespace {
-QList<quint32> keyChord(QString name)
+QList<quint32> keyChord(const QString& name)
 {
     // Use Qt portable shortcut names with common long forms for BIOS keys.
     auto parts = name.split('+');
