@@ -1112,7 +1112,7 @@ void MainWindow::applyLaunch(
     }
     t->options = options;
     t->options["autoReconnect"] = reconnectAction->isChecked();
-    t->name = label;
+    t->name = std::move(label);
     updateTabs();
     if (!connectNow) {
         openConnectionDialog();
