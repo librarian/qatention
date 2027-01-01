@@ -21,6 +21,10 @@ public:
         bool smoke = false);
     ~MainWindow() override;
     void connectionDialog();
+    void applyLaunch(
+        const QVariantMap& options,
+        const QString& profileName,
+        bool connectNow);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -63,4 +67,5 @@ private:
     void screenshot();
     void copyScreenText();
     void saveSettings();
+    void openConnectionDialog(const QString& notice = {});
 };

@@ -1,12 +1,16 @@
 #include "core/ocr.h"
 #include "mockconsole.h"
 #include "ui/clientselector.h"
+#include "ui/launchoptions.h"
 #include "ui/mainwindow.h"
 
+#include <QBuffer>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QFile>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -15,7 +19,10 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -600,6 +607,447 @@ private slots:
         }
         bool shift = false;
         QCOMPARE(Console::characterUsage(QChar(0x20ac), shift), quint32(0));
+        window.close();
+    }
+
+    void launchOptionsParsing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        aten::Profiles profiles(dir.filePath("profiles.json"));
+        QVERIFY(profiles.save(
+            "Lab",
+            {{"host", "lab.example"},
+             {"user", "labuser"},
+             {"password", "labpass"},
+             {"autoArm", false},
+             {"port", 5905},
+             {"tls", true},
+             {"clientMode", "custom"},
+             {"clientFile", "/tmp/lab.pfx"}}));
+
+        const QProcessEnvironment emptyEnv;
+        auto plain = parseLaunchOptions({"qatention"}, emptyEnv, profiles);
+        QVERIFY(plain.error.isEmpty());
+        QVERIFY(!plain.hasOverrides);
+        QVERIFY(!plain.connect);
+        QVERIFY(!plain.smokeTest);
+
+        auto help =
+            parseLaunchOptions({"qatention", "--help"}, emptyEnv, profiles);
+        QVERIFY(help.exitRequested);
+        QCOMPARE(help.exitCode, 0);
+        QVERIFY(help.message.contains("--profile"));
+        QVERIFY(help.message.contains("--password-stdin"));
+
+        auto version =
+            parseLaunchOptions({"qatention", "--version"}, emptyEnv, profiles);
+        QVERIFY(version.exitRequested);
+        QCOMPARE(version.exitCode, 0);
+
+        QProcessEnvironment badEnv;
+        badEnv.insert("QATENTION_PORT", "not-a-port");
+        auto smoke =
+            parseLaunchOptions({"qatention", "--smoke-test"}, badEnv, profiles);
+        QVERIFY(smoke.error.isEmpty());
+        QVERIFY(smoke.smokeTest);
+
+        QVERIFY(
+            !parseLaunchOptions({"qatention", "--bogus"}, emptyEnv, profiles)
+                 .error.isEmpty());
+        QVERIFY(!parseLaunchOptions({"qatention", "extra"}, emptyEnv, profiles)
+                     .error.isEmpty());
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention", "--profile", "missing"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+
+        // Profile <- Env <- CLI precedence.
+        QProcessEnvironment env;
+        env.insert("QATENTION_PROFILE", "Lab");
+        env.insert("QATENTION_HOST", "env.example");
+        env.insert("QATENTION_PORT", "5910");
+        env.insert("QATENTION_CONNECT", "yes");
+        auto fromEnv = parseLaunchOptions({"qatention"}, env, profiles);
+        QVERIFY(fromEnv.error.isEmpty());
+        QVERIFY(fromEnv.hasOverrides);
+        QVERIFY(fromEnv.connect);
+        QVERIFY(fromEnv.warnings.isEmpty());
+        QCOMPARE(fromEnv.profileName, "Lab");
+        QCOMPARE(fromEnv.options.value("host").toString(), "env.example");
+        QCOMPARE(fromEnv.options.value("user").toString(), "labuser");
+        QCOMPARE(fromEnv.options.value("password").toString(), "labpass");
+        QCOMPARE(fromEnv.options.value("port").toInt(), 5910);
+        QCOMPARE(fromEnv.options.value("clientMode").toString(), "custom");
+        QCOMPARE(
+            fromEnv.options.value("clientFile").toString(),
+            "/tmp/lab.pfx");
+
+        // CLI overrides env and profile; switching client mode clears file.
+        auto fromCli = parseLaunchOptions(
+            {"qatention",
+             "--host",
+             "cli.example",
+             "--user",
+             "cliuser",
+             "--password",
+             "clipass",
+             "--port",
+             "1234",
+             "--no-tls",
+             "--verify-cert",
+             "--client-mode",
+             "current"},
+            env,
+            profiles);
+        QVERIFY(fromCli.error.isEmpty());
+        QVERIFY(fromCli.warnings.isEmpty());
+        QCOMPARE(fromCli.options.value("host").toString(), "cli.example");
+        QCOMPARE(fromCli.options.value("user").toString(), "cliuser");
+        QCOMPARE(fromCli.options.value("password").toString(), "clipass");
+        QCOMPARE(fromCli.options.value("port").toInt(), 1234);
+        QCOMPARE(fromCli.options.value("tls").toBool(), false);
+        QCOMPARE(fromCli.options.value("allowUntrusted").toBool(), false);
+        QCOMPARE(fromCli.options.value("clientMode").toString(), "current");
+        QVERIFY(!fromCli.options.contains("clientFile"));
+
+        // --http defaults webPort to 80 when unset.
+        auto httpDefault = parseLaunchOptions(
+            {"qatention", "--host", "bmc.example", "--http"},
+            emptyEnv,
+            profiles);
+        QVERIFY(httpDefault.error.isEmpty());
+        QCOMPARE(httpDefault.options.value("http").toBool(), true);
+        QCOMPARE(httpDefault.options.value("webPort").toInt(), 80);
+
+        // --client-pfx implies custom mode; conflict with non-custom fails.
+        auto pfx = parseLaunchOptions(
+            {"qatention",
+             "--host",
+             "bmc.example",
+             "--client-pfx",
+             "/tmp/c.pfx",
+             "--client-key",
+             "/tmp/c.key"},
+            emptyEnv,
+            profiles);
+        QVERIFY(pfx.error.isEmpty());
+        QCOMPARE(pfx.options.value("clientMode").toString(), "custom");
+        QCOMPARE(pfx.options.value("clientFile").toString(), "/tmp/c.pfx");
+        QCOMPARE(pfx.options.value("clientKeyFile").toString(), "/tmp/c.key");
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention",
+                      "--client-mode",
+                      "current",
+                      "--client-pfx",
+                      "/tmp/c.pfx"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+
+        // Stdin password: LF with spaces, CRLF multi-line, EOF without newline.
+        auto parseStdin =
+            [&](const QByteArray& data, const QProcessEnvironment& e = {})
+        {
+            QBuffer buf;
+            buf.setData(data);
+            buf.open(QIODevice::ReadOnly);
+            return parseLaunchOptions(
+                {"qatention",
+                 "--host",
+                 "bmc.example",
+                 "--user",
+                 "admin",
+                 "--password-stdin"},
+                e,
+                profiles,
+                &buf);
+        };
+        QProcessEnvironment pwEnv;
+        pwEnv.insert("QATENTION_PASSWORD", "from-env");
+        auto lf = parseStdin("  secret pass \n", pwEnv);
+        QVERIFY(lf.error.isEmpty());
+        QCOMPARE(lf.options.value("password").toString(), "  secret pass ");
+        auto crlf = parseStdin("winpass\r\nsecond-line\n");
+        QVERIFY(crlf.error.isEmpty());
+        QCOMPARE(crlf.options.value("password").toString(), "winpass");
+        auto eof = parseStdin("bare");
+        QVERIFY(eof.error.isEmpty());
+        QCOMPARE(eof.options.value("password").toString(), "bare");
+        QVERIFY(!parseStdin("").error.isEmpty());
+        QVERIFY(!parseStdin("\r\n").error.isEmpty());
+        QVERIFY(!parseStdin(QByteArray(5000, 'a')).error.isEmpty());
+
+        // Conflicts, invalid values, and mode-mismatch warnings.
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention", "--password", "a", "--password-stdin"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention", "--web-login", "--direct"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention", "--port", "0"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+        QVERIFY(!parseLaunchOptions(
+                     {"qatention", "--port", "65536"},
+                     emptyEnv,
+                     profiles)
+                     .error.isEmpty());
+        QProcessEnvironment badBool;
+        badBool.insert("QATENTION_CONNECT", "maybe");
+        QVERIFY(!parseLaunchOptions({"qatention"}, badBool, profiles)
+                     .error.isEmpty());
+        QProcessEnvironment connectFalse;
+        connectFalse.insert("QATENTION_CONNECT", "0");
+        auto noConnect =
+            parseLaunchOptions({"qatention"}, connectFalse, profiles);
+        QVERIFY(noConnect.error.isEmpty());
+        QVERIFY(!noConnect.hasOverrides);
+
+        auto warnPort = parseLaunchOptions(
+            {"qatention", "--host", "bmc.example", "--port", "1234"},
+            emptyEnv,
+            profiles);
+        QVERIFY(warnPort.error.isEmpty());
+        QCOMPARE(warnPort.warnings.size(), 1);
+        auto warnWeb = parseLaunchOptions(
+            {"qatention",
+             "--host",
+             "bmc.example",
+             "--direct",
+             "--web-port",
+             "8443"},
+            emptyEnv,
+            profiles);
+        QVERIFY(warnWeb.error.isEmpty());
+        QCOMPARE(warnWeb.warnings.size(), 1);
+
+        // Full env var coverage for booleans and names.
+        QProcessEnvironment fullEnv;
+        fullEnv.insert("QATENTION_NAME", "Custom Tab");
+        fullEnv.insert("QATENTION_HOST", "h.example");
+        fullEnv.insert("QATENTION_USER", "u");
+        fullEnv.insert("QATENTION_PASSWORD", "p");
+        fullEnv.insert("QATENTION_WEB_PORT", "8443");
+        fullEnv.insert("QATENTION_WEB_LOGIN", "true");
+        fullEnv.insert("QATENTION_HTTP", "1");
+        fullEnv.insert("QATENTION_VERIFY_CERT", "on");
+        fullEnv.insert("QATENTION_SWITCH_JAVA", "yes");
+        fullEnv.insert("QATENTION_CONNECT", "1");
+        auto full = parseLaunchOptions({"qatention"}, fullEnv, profiles);
+        QVERIFY(full.error.isEmpty());
+        QVERIFY(full.warnings.isEmpty());
+        QCOMPARE(full.options.value("name").toString(), "Custom Tab");
+        QCOMPARE(full.options.value("webPort").toInt(), 8443);
+        QCOMPARE(full.options.value("autoArm").toBool(), true);
+        QCOMPARE(full.options.value("http").toBool(), true);
+        QCOMPARE(full.options.value("allowUntrusted").toBool(), false);
+        QCOMPARE(full.options.value("switchJava").toBool(), true);
+        QVERIFY(full.connect);
+    }
+
+    void launchPrefillAndAutoConnect()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString profilesPath = dir.filePath("profiles.json");
+        aten::Profiles profiles(profilesPath);
+        QVERIFY(profiles.save(
+            "Lab",
+            {{"host", "lab.example"},
+             {"user", "labuser"},
+             {"password", "labpass"},
+             {"autoArm", true},
+             {"webPort", 8443}}));
+        QFile beforeFile(profilesPath);
+        QVERIFY(beforeFile.open(QIODevice::ReadOnly));
+        const QByteArray profilesBefore = beforeFile.readAll();
+        beforeFile.close();
+
+        aten::DebugLog log(dir.filePath("log"));
+        MainWindow window(&profiles, &log, true);
+        window.show();
+
+        // Helper to read form fields inside the modal connection dialog.
+        auto dialogValues = [](QDialog* dialog)
+        {
+            QVariantMap values;
+            for (auto* form: dialog->findChildren<QFormLayout*>()) {
+                for (int i = 0; i < form->rowCount(); ++i) {
+                    auto* labelItem = form->itemAt(i, QFormLayout::LabelRole);
+                    auto* fieldItem = form->itemAt(i, QFormLayout::FieldRole);
+                    if (!labelItem || !fieldItem) {
+                        continue;
+                    }
+                    auto* label = qobject_cast<QLabel*>(labelItem->widget());
+                    if (!label) {
+                        continue;
+                    }
+                    if (auto* edit =
+                            qobject_cast<QLineEdit*>(fieldItem->widget()))
+                    {
+                        values[label->text()] = edit->text();
+                    } else if (
+                        auto* spin =
+                            qobject_cast<QSpinBox*>(fieldItem->widget()))
+                    {
+                        values[label->text()] = spin->value();
+                    } else if (label->text() == "Saved profile") {
+                        if (auto* combo =
+                                fieldItem->widget()->findChild<QComboBox*>())
+                        {
+                            values["picker"] = combo->currentText();
+                        }
+                    }
+                }
+            }
+            return values;
+        };
+
+        // Pre-fill without connecting.
+        QVariantMap captured;
+        QTimer::singleShot(
+            0,
+            &window,
+            [&]
+            {
+                auto* dialog =
+                    qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                captured = dialogValues(dialog);
+                dialog->reject();
+            });
+        auto parsed = parseLaunchOptions(
+            {"qatention", "--profile", "Lab", "--host", "override.example"},
+            {},
+            profiles);
+        QVERIFY(parsed.error.isEmpty());
+        window.applyLaunch(parsed.options, parsed.profileName, false);
+        QCOMPARE(captured.value("picker").toString(), "Lab");
+        QCOMPARE(captured.value("Name").toString(), "Lab");
+        QCOMPARE(captured.value("Host").toString(), "override.example");
+        QCOMPARE(captured.value("Username / token").toString(), "labuser");
+        QCOMPARE(captured.value("Password / token").toString(), "labpass");
+        QCOMPARE(captured.value("HTTPS port").toInt(), 8443);
+
+        // --connect with missing password keeps dialog open with notice.
+        QString noticeText;
+        captured.clear();
+        QTimer::singleShot(
+            0,
+            &window,
+            [&]
+            {
+                auto* dialog =
+                    qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                if (auto* notice =
+                        dialog->findChild<QLabel*>("connectionNotice")) {
+                    noticeText = notice->text();
+                }
+                captured = dialogValues(dialog);
+                dialog->reject();
+            });
+        window.applyLaunch(
+            {{"host", "new.example"}, {"user", "admin"}},
+            {},
+            true);
+        QVERIFY(noticeText.contains("Missing credentials"));
+        QCOMPARE(captured.value("Host").toString(), "new.example");
+        QCOMPARE(captured.value("Username / token").toString(), "admin");
+        auto* tabs = window.findChild<QTabWidget*>();
+        QCOMPARE(tabs->count(), 2);   // Preserved the previous "Lab" tab.
+
+        // --connect against a failing server keeps the window open and values
+        // filled in, showing the error.
+        QTcpServer failing;
+        QVERIFY(failing.listen(QHostAddress::LocalHost));
+        bool sawRequest = false;
+        connect(
+            &failing,
+            &QTcpServer::newConnection,
+            &failing,
+            [&]
+            {
+                auto* socket = failing.nextPendingConnection();
+                connect(
+                    socket,
+                    &QTcpSocket::readyRead,
+                    socket,
+                    [&, socket]
+                    {
+                        sawRequest = true;
+                        socket->readAll();
+                        socket->write(
+                            "HTTP/1.1 401 Unauthorized\r\n"
+                            "Content-Length: 0\r\n"
+                            "Connection: close\r\n\r\n");
+                        socket->disconnectFromHost();
+                    });
+            });
+        window.applyLaunch(
+            {{"host", "127.0.0.1"},
+             {"http", true},
+             {"webPort", failing.serverPort()},
+             {"user", "admin"},
+             {"password", "wrongpw"}},
+            {},
+            true);
+        QTRY_VERIFY(sawRequest);
+        auto* activeSession =
+            qobject_cast<Console*>(
+                qobject_cast<QScrollArea*>(tabs->currentWidget())->widget())
+                ->session();
+        QVERIFY(activeSession);
+        QTRY_VERIFY(!activeSession->busy());
+        QVERIFY(window.isVisible());
+        QVERIFY(activeSession->status() != "Disconnected");
+        QVERIFY(window.statusBar()->currentMessage().contains(
+            activeSession->status()));
+
+        captured.clear();
+        QTimer::singleShot(
+            0,
+            &window,
+            [&]
+            {
+                auto* dialog =
+                    qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                captured = dialogValues(dialog);
+                dialog->reject();
+            });
+        window.connectionDialog();
+        QCOMPARE(captured.value("Host").toString(), "127.0.0.1");
+        QCOMPARE(captured.value("Username / token").toString(), "admin");
+        QCOMPARE(captured.value("Password / token").toString(), "wrongpw");
+
+        // Reusing a tab matching profileName avoids duplicating it.
+        QTimer::singleShot(
+            0,
+            &window,
+            [&]
+            {
+                auto* dialog =
+                    qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->reject();
+            });
+        window.applyLaunch(parsed.options, parsed.profileName, false);
+        QCOMPARE(tabs->count(), 3);
+        QCOMPARE(tabs->currentIndex(), 0);
+
+        // CLI/env/stdin launches must not overwrite profiles.json.
+        QFile afterFile(profilesPath);
+        QVERIFY(afterFile.open(QIODevice::ReadOnly));
+        QCOMPARE(afterFile.readAll(), profilesBefore);
         window.close();
     }
 };

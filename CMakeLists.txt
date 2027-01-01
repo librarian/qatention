@@ -128,6 +128,7 @@ install(TARGETS qatention-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(desktop_sources
     src/ui/console.cpp src/ui/console.h
+    src/ui/launchoptions.cpp src/ui/launchoptions.h
     src/ui/mainwindow.cpp src/ui/mainwindow.h
     src/ui/textoverlay.cpp src/ui/textoverlay.h
     src/ui/clientselector.cpp src/ui/clientselector.h)
