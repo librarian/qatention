@@ -148,10 +148,12 @@ MainWindow::MainWindow(aten::Profiles* p, aten::DebugLog* l, bool test)
                 }
             }
         }
-        tabs->setCurrentIndex(qBound(
-            0,
-            settings.value("activeTab", 0).toInt(),
-            tabs->count() - 1));
+        if (tabs->count() > 0) {
+            tabs->setCurrentIndex(qBound(
+                0,
+                settings.value("activeTab", 0).toInt(),
+                tabs->count() - 1));
+        }
     }
     if (tabs->count() == 0) {
         addTab();
@@ -1077,7 +1079,69 @@ void MainWindow::makeMenus()
     action(help, "About Qt", [this] { QMessageBox::aboutQt(this); });
 }
 
+void MainWindow::applyLaunch(
+    const QVariantMap& options,
+    const QString& profileName,
+    bool connectNow)
+{
+    QString label = options.value("name").toString().trimmed();
+    if (label.isEmpty()) {
+        label = profileName.trimmed();
+    }
+    if (label.isEmpty()) {
+        label = options.value("host").toString().trimmed();
+    }
+    Tab* t = nullptr;
+    if (!profileName.isEmpty()) {
+        for (auto* candidate: sessions) {
+            if (candidate->name == profileName && !candidate->session->busy()) {
+                t = candidate;
+                tabs->setCurrentWidget(t->scroll);
+                break;
+            }
+        }
+    }
+    if (!t) {
+        if (auto* active = current();
+            active && tabs->count() == 1 && active->options.isEmpty())
+        {
+            t = active;
+        } else {
+            t = addTab(label);
+        }
+    }
+    t->options = options;
+    t->options["autoReconnect"] = reconnectAction->isChecked();
+    t->name = label;
+    updateTabs();
+    if (!connectNow) {
+        openConnectionDialog();
+        return;
+    }
+    if (t->options.value("host").toString().trimmed().isEmpty() ||
+        t->options.value("user").toString().isEmpty() ||
+        t->options.value("password").toString().isEmpty())
+    {
+        const QString message =
+            "Missing credentials: enter a host, username and password (or "
+            "tokens).";
+        statusBar()->showMessage(message, 10000);
+        openConnectionDialog(message);
+        return;
+    }
+    t->console->cancelInput();
+    t->session->setDisplay(quality, mode);
+    t->session->open(t->options);
+    applyPreferences();
+    t->console->setFocus();
+}
+
 void MainWindow::connectionDialog()
+{
+    openConnectionDialog();
+}
+
+void MainWindow::openConnectionDialog(const QString& notice)
 {
     auto* t = current();
     if (!t) {
@@ -1088,6 +1152,12 @@ void MainWindow::connectionDialog()
     dialog.setWindowTitle("Connect to a BMC");
     dialog.resize(580, 600);
     auto* outer = new QVBoxLayout(&dialog);
+    if (!notice.isEmpty()) {
+        auto* noticeLabel = new QLabel(notice, &dialog);
+        noticeLabel->setObjectName("connectionNotice");
+        noticeLabel->setWordWrap(true);
+        outer->addWidget(noticeLabel);
+    }
     auto* scroll = new QScrollArea(&dialog);
     scroll->setWidgetResizable(true);
     outer->addWidget(scroll);
@@ -1178,6 +1248,10 @@ void MainWindow::connectionDialog()
         java->setChecked(o.value("switchJava", false).toBool());
         port->setValue(o.value("port", 5900).toInt());
         webPort->setValue(o.value("webPort", 443).toInt());
+        const int match = o.value("name").toString().isEmpty()
+                              ? -1
+                              : picker->findText(o.value("name").toString());
+        picker->setCurrentIndex(match > 0 ? match : 0);
     };
     connect(
         picker,

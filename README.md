@@ -335,6 +335,50 @@ with English data installed. On Debian or Ubuntu use `tesseract-ocr` and
 `tesseract-ocr-eng`. Windows and macOS cross-builds use the matching target
 argument from the desktop workflows.
 
+## Desktop launch options
+
+The desktop viewer (`qatention`) accepts optional command-line arguments and
+environment variables to select a saved profile, pre-fill the connection dialog,
+or connect immediately:
+
+    qatention --profile "Lab BMC" --connect
+    printf '%s\n' "$PASSWORD" | qatention --host 192.168.1.10 --user admin --password-stdin --connect
+    qatention --host 192.168.1.10 --direct --port 5900 --user admin --password-stdin --connect
+
+Without `--connect`, the connection dialog opens with the supplied values
+pre-filled. With `--connect`, the viewer connects right away and keeps the
+window open with the values available if the connection fails. Launches from
+command-line arguments or environment variables do not modify `profiles.json`
+until you click **Connect** in the dialog.
+
+Precedence is: defaults, saved profile (`--profile` / `QATENTION_PROFILE`),
+environment variables, then command-line arguments. Pass `--password-stdin`
+instead of `--password` or `QATENTION_PASSWORD` whenever possible so secrets
+do not appear in process lists or shell history.
+
+| Option | Environment variable | Purpose |
+| --- | --- | --- |
+| `--profile <name>` | `QATENTION_PROFILE` | Load a saved profile by name |
+| `--name <label>` | `QATENTION_NAME` | Session tab label |
+| `--host <host>` | `QATENTION_HOST` | BMC hostname or IP address |
+| `--user <user>` | `QATENTION_USER` | Username or token |
+| `--password <pw>` | `QATENTION_PASSWORD` | Password or token |
+| `--password-stdin` | — | Read one password line from stdin |
+| `--web-port <port>` | `QATENTION_WEB_PORT` | BMC web interface port (default 443, or 80 with `--http`) |
+| `--port <port>` | `QATENTION_PORT` | Direct KVM console port (default 5900; used with `--direct`) |
+| `--web-login` / `--direct` | `QATENTION_WEB_LOGIN` | Toggle BMC web login (`true` / `false`) |
+| `--http` / `--https` | `QATENTION_HTTP` | Use HTTP instead of HTTPS for BMC web login |
+| `--tls` / `--no-tls` | `QATENTION_TLS` | Toggle TLS for direct console and media |
+| `--verify-cert` / `--allow-untrusted` | `QATENTION_VERIFY_CERT` | Require verified BMC TLS certificates |
+| `--switch-java` / `--no-switch-java` | `QATENTION_SWITCH_JAVA` | Switch BMC console interface to Java |
+| `--client-mode <mode>` | `QATENTION_CLIENT_MODE` | `auto`, `current`, `legacy` or `custom` |
+| `--client-pfx <path>` | `QATENTION_CLIENT_PFX` | Custom client certificate/PFX path (implies `custom`) |
+| `--client-key <path>` | `QATENTION_CLIENT_KEY` | Separate PEM private key path |
+| `--connect` | `QATENTION_CONNECT` | Connect immediately instead of pre-filling the dialog |
+
+Boolean environment variables accept `1`/`0`, `true`/`false`, `yes`/`no` or
+`on`/`off`. Run `qatention --help` for the full list.
+
 ## Diagnostic CLI
 
 Download the standalone CLI for your platform. It includes the OCR engine,
