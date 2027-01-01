@@ -20,10 +20,8 @@ bool isValidClientMode(const QString& mode)
            mode == "custom";
 }
 
-std::optional<int> parsePort(
-    const QString& raw,
-    const QString& source,
-    QString& error)
+std::optional<int>
+parsePort(const QString& raw, const QString& source, QString& error)
 {
     bool ok = false;
     const int value = raw.trimmed().toInt(&ok);
@@ -119,22 +117,14 @@ void addOptions(QCommandLineParser& parser)
     parser.addOption(QCommandLineOption(
         "smoke-test",
         "Run the non-network UI and TLS smoke test."));
-    parser.addOption(QCommandLineOption(
-        "profile",
-        "Load a saved profile by name.",
-        "name"));
-    parser.addOption(QCommandLineOption(
-        "name",
-        "Set the session tab label.",
-        "label"));
-    parser.addOption(QCommandLineOption(
-        "host",
-        "BMC hostname or IP address.",
-        "host"));
-    parser.addOption(QCommandLineOption(
-        "user",
-        "BMC username or token.",
-        "user"));
+    parser.addOption(
+        QCommandLineOption("profile", "Load a saved profile by name.", "name"));
+    parser.addOption(
+        QCommandLineOption("name", "Set the session tab label.", "label"));
+    parser.addOption(
+        QCommandLineOption("host", "BMC hostname or IP address.", "host"));
+    parser.addOption(
+        QCommandLineOption("user", "BMC username or token.", "user"));
     parser.addOption(QCommandLineOption(
         "password",
         "BMC password or token (prefer --password-stdin).",
@@ -159,9 +149,8 @@ void addOptions(QCommandLineParser& parser)
     parser.addOption(QCommandLineOption(
         "http",
         "Use HTTP instead of HTTPS for BMC web login."));
-    parser.addOption(QCommandLineOption(
-        "https",
-        "Use HTTPS for BMC web login (default)."));
+    parser.addOption(
+        QCommandLineOption("https", "Use HTTPS for BMC web login (default)."));
     parser.addOption(QCommandLineOption(
         "tls",
         "Use TLS for direct console and media (default)."));
@@ -322,7 +311,8 @@ LaunchOptions parseLaunchOptions(
         result.hasOverrides = true;
         portOverride = true;
     }
-    if (const QString raw = envValue(environment, "QATENTION_WEB_PORT").trimmed();
+    if (const QString raw =
+            envValue(environment, "QATENTION_WEB_PORT").trimmed();
         !raw.isEmpty())
     {
         const auto port = parsePort(raw, "QATENTION_WEB_PORT", result.error);
@@ -439,8 +429,8 @@ LaunchOptions parseLaunchOptions(
         }
         const QString val = parser.value(opt).trimmed();
         if (val.isEmpty()) {
-            result.error = QString("--%1 must not be empty.")
-                               .arg(QLatin1String(opt));
+            result.error =
+                QString("--%1 must not be empty.").arg(QLatin1String(opt));
             return false;
         }
         result.options[QLatin1String(key)] = val;

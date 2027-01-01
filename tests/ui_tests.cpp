@@ -647,15 +647,14 @@ private slots:
 
         QProcessEnvironment badEnv;
         badEnv.insert("QATENTION_PORT", "not-a-port");
-        auto smoke = parseLaunchOptions(
-            {"qatention", "--smoke-test"},
-            badEnv,
-            profiles);
+        auto smoke =
+            parseLaunchOptions({"qatention", "--smoke-test"}, badEnv, profiles);
         QVERIFY(smoke.error.isEmpty());
         QVERIFY(smoke.smokeTest);
 
-        QVERIFY(!parseLaunchOptions({"qatention", "--bogus"}, emptyEnv, profiles)
-                     .error.isEmpty());
+        QVERIFY(
+            !parseLaunchOptions({"qatention", "--bogus"}, emptyEnv, profiles)
+                 .error.isEmpty());
         QVERIFY(!parseLaunchOptions({"qatention", "extra"}, emptyEnv, profiles)
                      .error.isEmpty());
         QVERIFY(!parseLaunchOptions(
@@ -681,7 +680,9 @@ private slots:
         QCOMPARE(fromEnv.options.value("password").toString(), "labpass");
         QCOMPARE(fromEnv.options.value("port").toInt(), 5910);
         QCOMPARE(fromEnv.options.value("clientMode").toString(), "custom");
-        QCOMPARE(fromEnv.options.value("clientFile").toString(), "/tmp/lab.pfx");
+        QCOMPARE(
+            fromEnv.options.value("clientFile").toString(),
+            "/tmp/lab.pfx");
 
         // CLI overrides env and profile; switching client mode clears file.
         auto fromCli = parseLaunchOptions(
@@ -746,8 +747,8 @@ private slots:
                      .error.isEmpty());
 
         // Stdin password: LF with spaces, CRLF multi-line, EOF without newline.
-        auto parseStdin = [&](const QByteArray& data,
-                              const QProcessEnvironment& e = {})
+        auto parseStdin =
+            [&](const QByteArray& data, const QProcessEnvironment& e = {})
         {
             QBuffer buf;
             buf.setData(data);
@@ -880,10 +881,8 @@ private slots:
             QVariantMap values;
             for (auto* form: dialog->findChildren<QFormLayout*>()) {
                 for (int i = 0; i < form->rowCount(); ++i) {
-                    auto* labelItem =
-                        form->itemAt(i, QFormLayout::LabelRole);
-                    auto* fieldItem =
-                        form->itemAt(i, QFormLayout::FieldRole);
+                    auto* labelItem = form->itemAt(i, QFormLayout::LabelRole);
+                    auto* fieldItem = form->itemAt(i, QFormLayout::FieldRole);
                     if (!labelItem || !fieldItem) {
                         continue;
                     }
@@ -895,13 +894,14 @@ private slots:
                             qobject_cast<QLineEdit*>(fieldItem->widget()))
                     {
                         values[label->text()] = edit->text();
-                    } else if (auto* spin = qobject_cast<QSpinBox*>(
-                                   fieldItem->widget()))
+                    } else if (
+                        auto* spin =
+                            qobject_cast<QSpinBox*>(fieldItem->widget()))
                     {
                         values[label->text()] = spin->value();
                     } else if (label->text() == "Saved profile") {
-                        if (auto* combo = fieldItem->widget()
-                                              ->findChild<QComboBox*>())
+                        if (auto* combo =
+                                fieldItem->widget()->findChild<QComboBox*>())
                         {
                             values["picker"] = combo->currentText();
                         }
@@ -949,8 +949,7 @@ private slots:
                     qobject_cast<QDialog*>(QApplication::activeModalWidget());
                 QVERIFY(dialog);
                 if (auto* notice =
-                        dialog->findChild<QLabel*>("connectionNotice"))
-                {
+                        dialog->findChild<QLabel*>("connectionNotice")) {
                     noticeText = notice->text();
                 }
                 captured = dialogValues(dialog);
@@ -1002,18 +1001,16 @@ private slots:
             {},
             true);
         QTRY_VERIFY(sawRequest);
-        auto* activeSession = qobject_cast<Console*>(
-                                  qobject_cast<QScrollArea*>(
-                                      tabs->currentWidget())
-                                      ->widget())
-                                  ->session();
+        auto* activeSession =
+            qobject_cast<Console*>(
+                qobject_cast<QScrollArea*>(tabs->currentWidget())->widget())
+                ->session();
         QVERIFY(activeSession);
         QTRY_VERIFY(!activeSession->busy());
         QVERIFY(window.isVisible());
         QVERIFY(activeSession->status() != "Disconnected");
-        QVERIFY(
-            window.statusBar()->currentMessage().contains(
-                activeSession->status()));
+        QVERIFY(window.statusBar()->currentMessage().contains(
+            activeSession->status()));
 
         captured.clear();
         QTimer::singleShot(
